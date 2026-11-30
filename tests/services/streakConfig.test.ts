@@ -22,6 +22,15 @@ describe('streak config', () => {
     }
   });
 
+  test('the pop-ups have words for each kind, and every {placeholder} in them is one the phone fills in', () => {
+    const known = new Set(['level', 'days', 'count', 'names', 'used', 'balance', 'balance_text', 'date', 'final', 'best']);
+    const texts = JSON.stringify(c.popups).match(/\{[a-z_]+\}/g) ?? [];
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.every(t => known.has(t.slice(1, -1)))).toBe(true);
+    expect(Object.keys(c.popups)).toEqual(['level', 'levels', 'safe', 'ended', 'words']);
+    expect(c.popups.words.units).toContain('protection');
+  });
+
   test('the version is a short hash that is the same each time', () => {
     expect(c.version).toMatch(/^[0-9a-f]{12}$/);
     expect(streakConfig().version).toBe(c.version);

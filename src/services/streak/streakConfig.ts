@@ -8,7 +8,19 @@ export interface StreakLevel { level_id: string; title: string; subtitle: string
 export interface StreakMessage { title: string; body: string }
 /** `daily_target`: a nudge during the day; `streak_at_risk`: the evening one while still under the goal; `protection_used`: the morning after a protection day was spent. */
 export type StreakMessages = Record<'daily_target' | 'streak_at_risk' | 'protection_used', StreakMessage[]>;
-export interface StreakConfig { version: string; levels: StreakLevel[]; messages: StreakMessages }
+/**
+ * The words of the streak's pop-ups (Sketch "Streak" L1, L2, L5, L6): templates the phone fills in with the numbers it works out itself (the phone decides the days, so it knows what happened and shows it at once, offline too).
+ * Placeholders: `{level}` (a level's name), `{days}` (its duration), `{count}` (levels reached), `{names}` ("Beginner and Contender"), `{used}` (protection days spent), `{balance}` (the number the user has after), `{balance_text}` (that number
+ * with its unit: "9 protection days"), `{date}` (the day missed: "Wed 25 Nov"), `{final}` and `{best}` (a streak's days, with the unit). `unit` and `units` are the words for one and several protection days.
+ */
+export interface StreakPopupTexts {
+  level: { header: string; title: string; subtitle: string; figure: string; total: string; button: string };
+  levels: { header: string; title: string; subtitle: string; figure: string; total: string; button: string };
+  safe: { header_one: string; header_many: string; title: string; subtitle_one: string; subtitle_many: string; figure: string; total: string; button: string };
+  ended: { header: string; title: string; subtitle: string; final: string; best: string; button: string };
+  words: { unit: string; units: string; day: string; days: string };
+}
+export interface StreakConfig { version: string; levels: StreakLevel[]; messages: StreakMessages; popups: StreakPopupTexts }
 
 const LEVELS: StreakLevel[] = [
   { level_id: '9129d0f8-54c9-4ba4-a61a-0ad9169d8077', title: 'Beginner', subtitle: '2 Days Challenge', reward: 2, duration: 2 },
@@ -90,7 +102,24 @@ const PROTECTION_USED: StreakMessage[] = [
   { title: 'Make Today Count', body: 'Yesterday used 1 protection day. Reach today\'s goal and save the rest.' },
 ];
 
-const content = { levels: LEVELS, messages: { daily_target: DAILY_TARGET, streak_at_risk: STREAK_AT_RISK, protection_used: PROTECTION_USED } };
+const POPUPS: StreakPopupTexts = {
+  level: { header: 'LEVEL REACHED', title: 'You reached {level}', subtitle: '{days} days in a row', figure: 'protection days', total: 'Now {balance_text}', button: 'Done' },
+  levels: { header: 'WHILE YOU WERE AWAY', title: 'You reached {count} levels', subtitle: '{names}', figure: 'protection days', total: 'Now {balance_text}', button: 'Done' },
+  safe: {
+    header_one: 'PROTECTION DAY USED',
+    header_many: 'WHILE YOU WERE AWAY',
+    title: 'Your streak is safe',
+    subtitle_one: '1 missed day was covered.',
+    subtitle_many: '{used} missed days were covered.',
+    figure: 'protection days used',
+    total: '{balance_text} left',
+    button: 'Done',
+  },
+  ended: { header: 'STREAK ENDED', title: 'Your streak has ended', subtitle: 'You missed {date} with no protection days left.', final: 'Final streak', best: 'Best streak', button: 'Start a new streak' },
+  words: { unit: 'protection day', units: 'protection days', day: 'day', days: 'days' },
+};
+
+const content = { levels: LEVELS, popups: POPUPS, messages: { daily_target: DAILY_TARGET, streak_at_risk: STREAK_AT_RISK, protection_used: PROTECTION_USED } };
 const VERSION = createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 12);
 
 /** The streak's content with its version. The data does not change while the server runs, so it is built once. */

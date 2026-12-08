@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { ErrorCode } from '../../errors/codes.js';
 import { isStreakUp, type SectionResult, type StreakUp, type SyncContext } from '../../types/index.js';
 import { setStanding } from '../leaderboard/streakStanding.js';
-import { settledDays, writeLedger } from '../streak/ledger.js';
+import { earnedBalance, settledDays, writeLedger } from '../streak/ledger.js';
 import { codeOf } from './codeOf.js';
 
 // The `streak` section is storage (docs/data/sync.md section 4g): the phone decides the days (the rules are on the phone) and sends each streak that changed; the server keeps it as `streak_logs`, one row a streak. The
@@ -52,7 +52,7 @@ export async function applyStreak(app: FastifyInstance, { userid }: SyncContext,
           refused.push(s.streak_id);
           continue;
         }
-        await writeLedger(c, userid, s.streak_id, s.start_date, s.daily_logs, settled);
+        await writeLedger(c, userid, s.streak_id, s.start_date, s.daily_logs, settled, s.end_date ?? null);
         await c.query('COMMIT');
         // The streak leaderboard follows the streak that is running.
         await setStanding(app, userid, s.streak_id, s.status, duration);
@@ -63,7 +63,9 @@ export async function applyStreak(app: FastifyInstance, { userid }: SyncContext,
         c.release();
       }
     }
-    return refused.length ? { ok: false, code: ErrorCode.BAD_REQUEST, refused } : { ok: true };
+    // The ledger's own count of what the user has earned and not spent, so a phone that worked out more (its own copy of a streak another phone had already been paid for) can be set right.
+    const balance = await earnedBalance(app.pg.writer, userid);
+    return refused.length ? { ok: false, code: ErrorCode.BAD_REQUEST, refused } : { ok: true, balance };
   } catch (e) {
     return { ok: false, code: codeOf(app, e) };
   }

@@ -61,3 +61,23 @@ test('what a phone may send: an object with an even number of integers, 2 to 120
     expect(isRoutePreview(bad), JSON.stringify(bad)).toBe(false);
   }
 });
+
+test('speed colours (z): one digit 0-3 for each line between two points, or none', () => {
+  expect(isRoutePreview({ p: [1, 2, 3, 4], z: '2' })).toBe(true);
+  expect(isRoutePreview({ p: [1, 2, 3, 4, 5, 6], z: '03' })).toBe(true);
+  for (const bad of [{ p: [1, 2, 3, 4], z: '' }, { p: [1, 2, 3, 4], z: '22' }, { p: [1, 2, 3, 4], z: '4' }, { p: [1, 2, 3, 4], z: 2 }, { p: [1, 2, 3, 4], z: 'a' }]) {
+    expect(isRoutePreview(bad), JSON.stringify(bad)).toBe(false);
+  }
+});
+
+test('gaps (b): rising positions of the points after a gap, none of the first, up to 20', () => {
+  const four = [1, 2, 3, 4, 5, 6, 7, 8]; // 4 points
+  expect(isRoutePreview({ p: four, b: [1, 3] })).toBe(true);
+  expect(isRoutePreview({ p: four })).toBe(true);
+  for (const b of [[0], [4], [2, 2], [3, 1], [1.5], 'x', [[1]]]) {
+    expect(isRoutePreview({ p: four, b }), JSON.stringify(b)).toBe(false);
+  }
+  const many = Array.from({ length: 60 }, (_, i) => i); // 30 points
+  expect(isRoutePreview({ p: many, b: Array.from({ length: 20 }, (_, i) => i + 1) })).toBe(true);
+  expect(isRoutePreview({ p: many, b: Array.from({ length: 21 }, (_, i) => i + 1) })).toBe(false);
+});

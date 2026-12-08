@@ -47,7 +47,7 @@ test('a new install: its device data and the place of its IP address are kept (t
   const id = fresh();
   await registerDownload(app, { downloadid: id, userid: a.userid, platform: 'ios', info: INFO, ip: IP_A });
   expect(await download(id)).toMatchObject({
-    userid: a.userid, device_type: 'phone', platform: 'ios', device_os: '17.4', appversion: '1.4.0', device_code: 'iPhone16,1', device_manufacturer: 'Apple', device_model: 'iPhone',
+    userid: a.userid, device_type: 'phone', platform: 'ios', device_os: '17.4', appversion: '1.4.0', device_code: 'iPhone16,1', device_manufacturer: 'Apple', device_model: 'iPhone 15 Pro',
     timezone: 'Asia/Kolkata', iso: 'IN', city: 'Pune', state: 'Maharashtra',
   });
 });
@@ -67,7 +67,7 @@ test('a repeat keeps what it does not carry, changes what it does, and moves las
   await app.pg.writer.query('UPDATE downloads SET last_access_date = 1000 WHERE downloadid = $1', [id]);
   await registerDownload(app, { downloadid: id, userid: a.userid, info: { os: '17.5' }, ip: IP_A });
   const r = await download(id);
-  expect(r).toMatchObject({ device_os: '17.5', appversion: '1.4.0', device_model: 'iPhone', timezone: 'Asia/Kolkata' });
+  expect(r).toMatchObject({ device_os: '17.5', appversion: '1.4.0', device_model: 'iPhone 15 Pro', timezone: 'Asia/Kolkata' });
   expect(r.last_access_date).toBeGreaterThan(1_700_000_000);
 });
 
@@ -157,4 +157,16 @@ test('a new profile with no place anywhere is made without one', async () => {
   places = {};
   expect((await putProfile({ fname: 'Asha' }, '127.0.0.1')).statusCode).toBe(200);
   expect(await profileRow()).toMatchObject({ iso: null, city: null });
+});
+
+test("the model column is the model's name made from the identifier; an identifier the table does not have keeps what the device said its model was", async () => {
+  const known = fresh();
+  await registerDownload(app, { downloadid: known, userid: a.userid, watch: true, info: { code: 'Watch7,5', model: 'Watch' } });
+  expect(await download(known)).toMatchObject({ device_code: 'Watch7,5', device_model: 'Apple Watch Ultra 2' });
+  const unknown = fresh();
+  await registerDownload(app, { downloadid: unknown, userid: a.userid, info: { code: 'iPhone99,9', model: 'iPhone' } });
+  expect(await download(unknown)).toMatchObject({ device_code: 'iPhone99,9', device_model: 'iPhone' });
+  const noCode = fresh();
+  await registerDownload(app, { downloadid: noCode, userid: a.userid, info: { model: 'iPhone' } });
+  expect(await download(noCode)).toMatchObject({ device_code: null, device_model: 'iPhone' });
 });

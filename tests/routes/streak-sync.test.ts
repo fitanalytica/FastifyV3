@@ -29,7 +29,8 @@ test('a streak is stored as streak_logs, with the days worked out by the server,
     ...over,
   });
   const res = await sync({ up: { streak: { streaks: [streak()] } } });
-  expect(res.json().results.streak).toEqual({ ok: true });
+  // The answer says what the ledger has earned and not spent (two kept days then a protected one: Beginner's 2 is not here yet; see the ledger test below).
+  expect(res.json().results.streak).toMatchObject({ ok: true, balance: expect.any(Number) });
   const row = (await app.pg.writer.query('SELECT * FROM streak_logs WHERE streak_id = $1', [id])).rows[0];
   // Two valid days (the protected day and the day with no data do not count), one protection day used.
   expect(row).toMatchObject({ userid: c.userid, goal: 8000, duration: 2, protection_used: 1, status: 'in_progress' });
@@ -71,6 +72,33 @@ test('its protection ledger is written with it from its days, replaced when it c
   // The streak goes, and its rows with it (they belong to it); the purchase stays.
   await app.pg.writer.query('DELETE FROM streak_logs WHERE streak_id = $1', [id]);
   expect(await balance()).toBe(25);
+  await app.pg.writer.query('DELETE FROM protection_logs WHERE userid = $1', [c.userid]);
+});
+
+test('the same streak told by two phones (two streaks that overlap) pays a level once, and the answer says the balance; a streak that starts when the other ended is paid on its own', async () => {
+  const a = randomUUID();
+  const b = randomUUID();
+  const next = randomUUID();
+  const body = (id: string, start: number, logs: unknown[], over: Record<string, unknown> = {}) => ({ streak_id: id, level_id: L0, start_date: start, goal: 5000, status: 'in_progress', daily_logs: logs, ...over });
+  const grants = async (id: string) => Number((await app.pg.writer.query(`SELECT count(*) AS n FROM protection_logs WHERE streak_id = $1 AND transaction_type = 'grant'`, [id])).rows[0].n);
+  const two = [{ level_id: L0, logs: [{ s: 6000 }, { s: 6000 }] }];
+  // The first phone's streak reaches Beginner: +2.
+  const first = await sync({ up: { streak: { streaks: [body(a, START, two)] } } });
+  expect(first.json().results.streak).toMatchObject({ ok: true, balance: 2 });
+  // The second phone started its own, over the same days, and reaches it too: not paid again.
+  const second = await sync({ up: { streak: { streaks: [body(b, START, [{ level_id: L0, logs: [{ s: 0, n: true }, { s: 6000 }, { s: 6000 }] }])] } } });
+  expect(await grants(b)).toBe(0);
+  expect(second.json().results.streak).toMatchObject({ ok: true, balance: 2 });
+  // Sent again: still once.
+  await sync({ up: { streak: { streaks: [body(b, START, [{ level_id: L0, logs: [{ s: 0, n: true }, { s: 6000 }, { s: 6000 }] }])] } } });
+  expect(await grants(b)).toBe(0);
+  // The first one ends; a new streak starting on its last day is a new streak: paid on its own.
+  await sync({ up: { streak: { streaks: [body(a, START, two, { status: 'failed', end_date: START + 4 * 86400 })] } } });
+  await app.pg.writer.query('DELETE FROM streak_logs WHERE streak_id = $1', [b]);
+  const later = await sync({ up: { streak: { streaks: [body(next, START + 4 * 86400, two)] } } });
+  expect(await grants(next)).toBe(1);
+  expect(later.json().results.streak).toMatchObject({ ok: true, balance: 4 });
+  await app.pg.writer.query('DELETE FROM streak_logs WHERE streak_id = ANY($1)', [[a, b, next]]);
   await app.pg.writer.query('DELETE FROM protection_logs WHERE userid = $1', [c.userid]);
 });
 

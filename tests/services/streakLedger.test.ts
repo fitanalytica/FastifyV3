@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ledgerRows, missingRows, rowKey, settledDays } from '../../src/services/streak/ledger.js';
+import { ledgerRows, missingRows, rowKey, settledDays, withoutDuplicateGrants } from '../../src/services/streak/ledger.js';
 import { streakConfig } from '../../src/services/streak/streakConfig.js';
 
 // The protection days ledger, derived from a streak's days (docs/data/phone.md, "The streak").
@@ -38,6 +38,16 @@ describe('ledger rows from a streak’s days', () => {
 
   test('nothing for a streak with no days', () => {
     expect(ledgerRows(START, [])).toEqual([]);
+  });
+});
+
+describe('one award of a level for overlapping streaks', () => {
+  test('a grant of a level the user was already paid for in an overlapping streak is dropped; other levels and consumes stay', () => {
+    const rows = ledgerRows(START, [{ level_id: L[0].level_id, logs: [{ s: 9000 }, { s: 9000 }, { s: 100, p: true }] }]);
+    expect(rows.map(r => r.type)).toEqual(['grant', 'consume']);
+    expect(withoutDuplicateGrants(rows, new Set())).toEqual(rows);
+    expect(withoutDuplicateGrants(rows, new Set([L[0].level_id.toLowerCase()]))).toEqual([rows[1]]);
+    expect(withoutDuplicateGrants(rows, new Set([L[1].level_id.toLowerCase()]))).toEqual(rows);
   });
 });
 

@@ -31,6 +31,19 @@ test('creates a row: owner from the token, tosend from the device, geom from lat
   expect(r.city).toBe('Bengaluru');
 });
 
+test('an activity imported from a file is kept with tosend 3: the owner has it, the feed and the profile and the leaderboard do not', async () => {
+  const a = act({ activitydetail_v2: { enc: 1, tz: 19800, breaks: [], src: 'file' } });
+  const res = await send([a]);
+  expect(res.json().results).toEqual([{ activityid: a.activityid, status: 'created', tosend: 3 }]);
+  expect((await activityRow(app, a.activityid)).tosend).toBe(3);
+  // sent again, it stays 3 (a repeat never lowers it)
+  const again = await send([a]);
+  expect(again.json().results[0]).toMatchObject({ status: 'exists', tosend: 3 });
+  // one imported from Health is an ordinary activity
+  const h = act({ activitydetail_v2: { enc: 1, tz: 19800, breaks: [], src: 'health' } });
+  expect((await send([h])).json().results[0].tosend).toBe(1);
+});
+
 test('a repeat changes only the editable columns', async () => {
   const a = act();
   await send([a]);

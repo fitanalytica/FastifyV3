@@ -15,7 +15,8 @@ const COLS = `activityid uuid, downloadid uuid, startdate int, enddate int, dtgr
 // A JSON null arrives as jsonb 'null': store SQL NULL instead, so empty columns look the same as before.
 const J = (c: string) => `NULLIF(${c}, 'null'::jsonb)::json`;
 
-// One statement for the whole batch. The server sets userid (from the token) and tosend (from the device kind).
+// One statement for the whole batch. The server sets userid (from the token) and tosend (from the device kind; 3 for an activity imported from a file, `activitydetail_v2.src = 'file'`: it is the user's own and
+// restored to them, but not in the feed, the profile totals or the leaderboard, which count tosend 1 and 2).
 // On a repeat only tosend and the editable columns change; another user's row is never touched.
 const SQL = `
 INSERT INTO activities (activityid, userid, downloadid, startdate, enddate, dtgraph, lat, lon, geom,
@@ -27,7 +28,7 @@ SELECT activityid, $2::uuid, downloadid, startdate, enddate, dtgraph, lat, lon, 
   left(weather, 100), left(city, 50), left(state, 50), aqi,
   COALESCE(iswatch, false), description, ${J('activitydetail_v2')}, ${J('activitybpm_v2')}, ${J('activitylat')},
   ${J('activitylon')}, ${J('activitytimenow')}, ${J('activityelevation')}, ${J('activitydistance')}, ${J('device')},
-  COALESCE(NULLIF(media_v2, 'null'::jsonb), '[]'::jsonb), NULLIF(route_preview, 'null'::jsonb), $3::smallint
+  COALESCE(NULLIF(media_v2, 'null'::jsonb), '[]'::jsonb), NULLIF(route_preview, 'null'::jsonb), (CASE WHEN activitydetail_v2->>'src' = 'file' THEN 3 ELSE $3::smallint END)::smallint
 FROM jsonb_to_recordset($1::jsonb) AS x(${COLS})
 ON CONFLICT (activityid) DO UPDATE
    SET tosend      = LEAST(activities.tosend, EXCLUDED.tosend),

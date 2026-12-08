@@ -75,3 +75,6 @@ export const DevLoginBodySchema = Type.Object({
   watch: Type.Optional(Type.Boolean()),
   deviceInfo: Type.Optional(DeviceInfoSchema),
 });
+
+/** `DELETE /phone/v3/devices/:downloadid` (docs/data/api.md section 1d): the install id of the watch to cut off. */
+export const DownloadIdParamsSchema = Type.Object({ downloadid: Uuid });

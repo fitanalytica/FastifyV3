@@ -17,6 +17,7 @@ import { applyRank, readRank } from './rank.js';
 import { readRestore } from './restore.js';
 import { applyState, readState } from './state.js';
 import { applyWalk } from './walk.js';
+import { applyWatchNames, readWatchNames } from './watchNames.js';
 
 // The unified sync call (docs/data/sync.md). The sections of `up`, each its own piece of work: a section fails alone and says so in `results`; the others are saved and answered.
 // A section has `apply` (what the phone sent: checked and saved, answered in `results`) and, if it gives something back, `read` (put in `down`, after the apply of the same section; `more` asks the phone to send again at once).
@@ -38,6 +39,7 @@ const SECTIONS: Record<string, { apply: Apply; read?: Read }> = {
   streakConfig: { apply: applyStreakConfig, read: readStreakConfig },
   feedScrub: { apply: applyFeedScrub, read: readFeedScrub },
   streakLeaders: { apply: applyStreakLeaders, read: readStreakLeaders },
+  watchNames: { apply: applyWatchNames, read: readWatchNames },
 };
 
 export async function runSync(app: FastifyInstance, ctx: SyncContext, body: SyncBody): Promise<SyncReply> {

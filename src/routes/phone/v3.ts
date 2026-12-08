@@ -22,6 +22,7 @@ import { purchaseAndroidV3 } from '../../controller/phone/v3/purchaseandroid.js'
 import { weatherV3 } from '../../controller/phone/v3/weather.js';
 import { installV3 } from '../../controller/phone/v3/install.js';
 import { watchTokenV3 } from '../../controller/phone/v3/watchtoken.js';
+import { deviceDeleteV3 } from '../../controller/phone/v3/devicedelete.js';
 import { syncV3 } from '../../controller/phone/v3/sync.js';
 import { ipLocationHookV3 } from '../../controller/phone/v3/iplocation.js';
 import { accountDeleteV3 } from '../../controller/phone/v3/accountdelete.js';
@@ -31,7 +32,7 @@ import { logoutV3 } from '../../controller/phone/v3/logout.js';
 import { profileV3 } from '../../controller/phone/v3/profile.js';
 import { RedeemBodySchema, PurchaseIosBodySchema, PurchaseAndroidBodySchema, DeleteCodeBodySchema, LoginBodySchema, UserFeedQuerySchema, UserIdParamsSchema, WeatherBodySchema, PostIdParamsSchema, PostsQuerySchema, PutPostBodySchema } from '../../schemas/index.js';
 import { SyncBodySchema } from '../../schemas/index.js';
-import { InstallBodySchema, WatchTokenBodySchema } from '../../schemas/index.js';
+import { DownloadIdParamsSchema, InstallBodySchema, WatchTokenBodySchema } from '../../schemas/index.js';
 import { ActivityIdParamsSchema, CommitBodySchema, DevLoginBodySchema, ProfileCommitBodySchema, ProfileImageParamsSchema, ProfileKindParamsSchema, ProfilePresignBodySchema, FeedQuerySchema, MediaParamsSchema, LogoutBodySchema, PresignBodySchema, RefreshBodySchema } from '../../schemas/index.js';
 
 async function phoneRouterV3(fastify: FastifyInstance) {
@@ -52,6 +53,7 @@ async function phoneRouterV3(fastify: FastifyInstance) {
   // SECURED ROUTES
 
   fastify.post('/auth/watch-token', { ...isAuth, schema: { body: WatchTokenBodySchema } }, watchTokenV3);
+  fastify.delete('/devices/:downloadid', { ...isAuth, schema: { params: DownloadIdParamsSchema } }, deviceDeleteV3);
   fastify.post('/purchases/ios', { ...isAuth, schema: { body: PurchaseIosBodySchema } }, purchaseIosV3);
   fastify.post('/purchases/android', { ...isAuth, schema: { body: PurchaseAndroidBodySchema } }, purchaseAndroidV3);
   // Its own list of hooks: the rate limiter adds its hook to the list a route is given, and `isAuth`'s is shared by all the routes above.

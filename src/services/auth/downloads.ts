@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { countries, isCountryCode } from '../location/countries.js';
 import { ipToGeo } from '../location/ipToGeo.js';
+import { deviceName } from '../device/deviceNames.js';
 import type { DeviceInfo } from '../../types/index.js';
 
 /** The `downloads.platform` of a device: a watch is watchos (Apple) or wearos (Android). */
@@ -9,9 +10,12 @@ const platformFor = (android: boolean, watch: boolean) => (watch ? (android ? 'w
 // The text of a column, cut to its length (a longer one is cut, never refused); empty is nothing.
 const cut = (v: string | null | undefined, max: number) => v?.trim().slice(0, max) || null;
 
-/** What the phone said, as the `downloads` columns (each cut to its length). */
+/**
+ * What the phone said, as the `downloads` columns (each cut to its length). **`device_model` is the model's name** ("iPhone 15 Pro", "Apple Watch Ultra 2") made from the machine identifier the device gave (`code`,
+ * `src/services/device/deviceNames.ts`); a device whose identifier is not in the table keeps what it said its model was ("iPhone"), so the column is never empty for a device that said anything.
+ */
 function deviceColumns(i: DeviceInfo | undefined) {
-  return [cut(i?.os, 10), cut(i?.appVersion, 10), cut(i?.code, 100), cut(i?.manufacturer, 100), cut(i?.model, 100), cut(i?.timezone, 100), cut(i?.fcmToken, 4096)] as const;
+  return [cut(i?.os, 10), cut(i?.appVersion, 10), cut(i?.code, 100), cut(i?.manufacturer, 100), cut(deviceName(i?.code) ?? i?.model, 100), cut(i?.timezone, 100), cut(i?.fcmToken, 4096)] as const;
 }
 
 /** The place of an install: what is in its row, with the country's name from the server's list, and the coordinates when this very request looked them up. */

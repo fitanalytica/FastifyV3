@@ -15,6 +15,8 @@ const WED = (() => {
   return (Date.UTC(2037, 5, 10) + ((3 - d.getUTCDay() + 7) % 7) * 86_400_000) / 1000;
 })();
 const NOW = WED + 12 * 3600;
+/** The answer with every period (a period with fewer than eight people is left out of it). */
+const read = async (userid: string, ks: typeof keys, now: number) => (await readDistanceRank(app, userid, ks, now)) as Required<Awaited<ReturnType<typeof readDistanceRank>>>;
 const keys = { Day: 0, Week: periodRange('Week', WED).key, Month: periodRange('Month', WED).key, Year: periodRange('Year', WED).key };
 
 async function runner(name: string, hidden = false) {
@@ -61,25 +63,28 @@ test('the ranks come from the activities: a deleted one does not count, a tie go
   await activity(b, WED, 2000);
   await activity(c, WED, 1000);
   await activity(c, WED, 9000, 0); // deleted: not counted
+  await activity(c, WED, 9000, 3); // imported from a file: not counted
   await activity(c, WED - 7 * DAY, 9000); // the week before: Cy led it
   await activity(d, WED, 2500);
   await activity(e, WED, 2000); // the same as Ben
+  // Five more public users with a metre or two, behind everyone: a board is sent only when it has eight people (and still has when one goes private).
+  for (const [i, name] of ['Fay', 'Gus', 'Hal', 'Ivy', 'Jo'].entries()) await activity(await runner(name), WED, i + 1);
 
-  const week = (await readDistanceRank(app, a.userid, keys, NOW)).Week;
-  // Four public users have distance this week (the private one is not counted for them).
-  expect(week).toMatchObject({ rank: 1, of: 4 });
+  const week = (await read(a.userid, keys, NOW)).Week;
+  // Nine public users have distance this week (the private one is not counted for them).
+  expect(week).toMatchObject({ rank: 1, of: 9 });
   expect(week.people.find(p => p.you)).toMatchObject({ distance: 4000 });
   // Ben and Ed have 2000: a tie goes to the other person, so each of them is behind the other (both third); the private Di is not in anyone's list.
-  const ben = (await readDistanceRank(app, b.userid, keys, NOW)).Week;
-  const ed = (await readDistanceRank(app, e.userid, keys, NOW)).Week;
+  const ben = (await read(b.userid, keys, NOW)).Week;
+  const ed = (await read(e.userid, keys, NOW)).Week;
   expect([ben.rank, ed.rank]).toEqual([3, 3]);
   expect(ben.people.some(p => p.distance === 2500)).toBe(false);
   // Di is private: their own place among the public ones (behind Ana, ahead of Ben and Ed), and Cy: only 1000 counts.
-  const di = (await readDistanceRank(app, d.userid, keys, NOW)).Week;
+  const di = (await read(d.userid, keys, NOW)).Week;
   expect(di.rank).toBe(2);
-  expect(di.of).toBe(5);
+  expect(di.of).toBe(10);
   expect(di.people.find(p => p.you)).toMatchObject({ distance: 2500, rank: 2 });
-  const cy = await readDistanceRank(app, c.userid, keys, NOW);
+  const cy = await read(c.userid, keys, NOW);
   expect(cy.Week.rank).toBe(4);
   expect(cy.Week.people.find(p => p.you)).toMatchObject({ distance: 1000 });
   // Last week Cy had 9000 and led: three places down now.
@@ -94,10 +99,10 @@ test('the ranks come from the activities: a deleted one does not count, a tie go
   // Going private takes the rows out of everyone's board; public brings them back.
   await app.pg.writer.query('UPDATE userinfo SET hideprofile = true WHERE userid = $1', [a.userid]);
   await setBoardsVisibility(app, a.userid, true);
-  expect((await readDistanceRank(app, b.userid, keys, NOW)).Week.rank).toBe(2);
+  expect((await read(b.userid, keys, NOW)).Week.rank).toBe(2);
   await setBoardsVisibility(app, a.userid, false);
   await app.pg.writer.query('UPDATE userinfo SET hideprofile = false WHERE userid = $1', [a.userid]);
-  expect((await readDistanceRank(app, b.userid, keys, NOW)).Week.rank).toBe(3);
+  expect((await read(b.userid, keys, NOW)).Week.rank).toBe(3);
 });
 
 test('the rebuild is not repeated within its time, and an activity deleted since is taken out when it is', async () => {
@@ -114,6 +119,14 @@ test('the rebuild is not repeated within its time, and an activity deleted since
   // After: the user has no distance this week, so the row goes.
   await rebuildDistanceTotals(app, later + 700);
   expect(await row()).toBeUndefined();
+});
+
+test('a period with fewer than eight people is not sent: the phone keeps the one it has', async () => {
+  const lone = await runner('Lone');
+  await activity(lone, WED - 400 * DAY, 700); // a week that nobody else has
+  const far = { Day: 0, Week: periodRange('Week', WED - 400 * DAY).key, Month: periodRange('Month', WED - 400 * DAY).key, Year: periodRange('Year', WED - 400 * DAY).key };
+  const answer = await readDistanceRank(app, lone.userid, far, NOW - 400 * DAY);
+  expect(Object.keys(answer)).toEqual(['All time']);
 });
 
 test('the section answers in a sync call, and a bad request is refused alone', async () => {

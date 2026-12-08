@@ -55,7 +55,7 @@ test('a phone that has never signed in: its row is made, with no owner, its down
   expect(res.json()).toEqual({ downloadid: i.downloadid, place: { iso: 'IN', city: 'Pune', state: 'Maharashtra', country: 'India', lat: 18.5, lon: 73.8 } });
   expect(await row(i.downloadid)).toMatchObject({
     userid: null, deviceid: i.deviceid, device_type: 'phone', platform: 'ios', device_os: '17.4', appversion: '1.4.0', device_code: 'iPhone16,1', device_manufacturer: 'Apple',
-    device_model: 'iPhone', timezone: 'Asia/Kolkata', iso: 'IN', city: 'Pune', state: 'Maharashtra',
+    device_model: 'iPhone 15 Pro', timezone: 'Asia/Kolkata', iso: 'IN', city: 'Pune', state: 'Maharashtra',
   });
 });
 
@@ -156,4 +156,58 @@ test("the watch's device id must not be the phone's (one token row per device id
   expect((await watchToken({ deviceid: phoneDevice })).statusCode).toBe(400);
   expect((await watchToken(ids(), a.watchToken)).statusCode).toBe(403);
   expect((await app.inject({ method: 'POST', url: '/phone/v3/auth/watch-token', payload: ids() })).statusCode).toBeGreaterThanOrEqual(400);
+});
+
+test("the answer names the watch's model when the server knows its identifier, and says nothing when it does not", async () => {
+  const known = await watchToken({ ...ids(), deviceInfo: { code: 'Watch7,5' } });
+  expect(known.statusCode).toBe(200);
+  expect(known.json().modelName).toBe('Apple Watch Ultra 2');
+  const unknown = await watchToken({ ...ids(), deviceInfo: { code: 'Watch99,1' } });
+  expect(unknown.json().modelName).toBeUndefined();
+  const none = await watchToken(ids());
+  expect(none.json().modelName).toBeUndefined();
+});
+
+test("removing a watch revokes its credential only: its tokens stop working, its row and its activities stay, the phone's row stops saying a watch is paired, and linking it again clears the mark", async () => {
+  const i = ids();
+  const made = (await watchToken({ ...i, device: 'Apple Watch', deviceInfo: { code: 'Watch7,5' } })).json();
+  const del = (id: string, token = a.phoneToken) => app.inject({ method: 'DELETE', url: `/phone/v3/devices/${id}`, headers: bearer(token) });
+  expect((await probeWatch(app, made.accessToken)).statusCode).toBe(200);
+  expect((await row(a.phoneDownloadid)).is_watch_paired).toBe(true);
+  const res = await del(i.downloadid);
+  expect(res.statusCode).toBe(200);
+  expect(res.json()).toEqual({ revoked: 1 });
+  expect((await probeWatch(app, made.accessToken)).statusCode).toBe(401);
+  expect((await app.inject({ method: 'POST', url: '/wearable/v3/auth/refresh', payload: { refreshToken: made.refreshToken } })).statusCode).toBe(401);
+  // Nothing is deleted: the install's row is the one its activities point to.
+  expect(await row(i.downloadid)).toMatchObject({ userid: a.userid, device_type: 'watch' });
+  const tokens = await app.pg.writer.query('SELECT revoked FROM usertokens WHERE deviceid = $1', [i.deviceid]);
+  expect(tokens.rows).toEqual([{ revoked: true }]);
+  // A repeat is harmless.
+  expect((await del(i.downloadid)).statusCode).toBe(200);
+  // Linked again with the same ids: new tokens on the same rows, working.
+  const again = (await watchToken({ ...i, device: 'Apple Watch' })).json();
+  expect((await probeWatch(app, again.accessToken)).statusCode).toBe(200);
+  expect((await app.pg.writer.query('SELECT revoked FROM usertokens WHERE deviceid = $1', [i.deviceid])).rows).toEqual([{ revoked: false }]);
+  expect((await app.pg.writer.query('SELECT count(*)::int AS n FROM downloads WHERE downloadid = $1', [i.downloadid])).rows[0].n).toBe(1);
+});
+
+test("only the user's own watch can be removed: someone else's, a phone's install and an unknown id are 404; a watch token cannot do it; a bad id is 400", async () => {
+  const other = await createAccount(app);
+  try {
+    const i = ids();
+    await watchToken(i, other.phoneToken);
+    const del = (id: string, token = a.phoneToken) => app.inject({ method: 'DELETE', url: `/phone/v3/devices/${id}`, headers: bearer(token) });
+    expect((await del(i.downloadid)).statusCode).toBe(404);
+    expect((await del(a.phoneDownloadid)).statusCode).toBe(404);
+    expect((await del(randomUUID())).statusCode).toBe(404);
+    expect((await del('nope')).statusCode).toBe(400);
+    expect((await del(i.downloadid, a.watchToken)).statusCode).toBe(403);
+    expect((await app.inject({ method: 'DELETE', url: `/phone/v3/devices/${i.downloadid}` })).statusCode).toBeGreaterThanOrEqual(400);
+    // The other user's watch still works.
+    const theirs = (await app.pg.writer.query('SELECT revoked FROM usertokens WHERE deviceid = $1', [i.deviceid])).rows;
+    expect(theirs).toEqual([{ revoked: false }]);
+  } finally {
+    await other.remove();
+  }
 });

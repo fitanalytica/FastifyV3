@@ -5,7 +5,7 @@ import { countryName } from '../location/countries.js';
 
 // docs/data/api.md section 14. Someone's profile, for the screen opened from their name on a feed card: who they are, how many activities and photos they have,
 // and the raw totals the phone makes its stats from (a row per month for the last 36, the totals, and three personal bests). The server only adds up rows it
-// stores; every figure shown is worked out on the phone. Only what the feed already shows of an activity is counted (`tosend > 0`), and a profile that is hidden
+// stores; every figure shown is worked out on the phone. Only what the feed already shows of an activity is counted (`tosend` 1 or 2), and a profile that is hidden
 // is 404 for everyone but its owner, like its activities.
 
 const WHO = `
@@ -17,17 +17,17 @@ const WHO = `
 const MONTHLY = `
   SELECT to_char(to_timestamp(startdate + $2::int) AT TIME ZONE 'UTC', 'YYYY-MM') AS ym,
          count(*)::int AS n, coalesce(sum(distance), 0)::bigint AS distance, coalesce(sum(duration), 0)::bigint AS duration
-    FROM activities WHERE userid = $1 AND tosend > 0
+    FROM activities WHERE userid = $1 AND tosend IN (1, 2)
    GROUP BY 1 ORDER BY 1 DESC LIMIT 36`;
 
 const TOTALS = `
   SELECT count(*)::int AS n, coalesce(sum(distance), 0)::bigint AS distance, coalesce(sum(duration), 0)::bigint AS duration,
          max(distance) AS longest_distance, max(duration) AS longest_duration,
          min(duration::float8 / distance) FILTER (WHERE distance >= 1000 AND duration > 0) AS fastest_sec_per_m
-    FROM activities WHERE userid = $1 AND tosend > 0`;
+    FROM activities WHERE userid = $1 AND tosend IN (1, 2)`;
 
 const PHOTOS = `
-  SELECT (SELECT coalesce(sum(jsonb_array_length(media_v2)), 0) FROM activities WHERE userid = $1 AND tosend > 0 AND jsonb_typeof(media_v2) = 'array')
+  SELECT (SELECT coalesce(sum(jsonb_array_length(media_v2)), 0) FROM activities WHERE userid = $1 AND tosend IN (1, 2) AND jsonb_typeof(media_v2) = 'array')
        + (SELECT coalesce(sum(jsonb_array_length(media_v2)), 0) FROM posts WHERE userid = $1 AND tosend = 1)  AS n`;
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));

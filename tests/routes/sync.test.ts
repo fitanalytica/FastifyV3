@@ -1,6 +1,7 @@
 import { test, expect, beforeAll, afterAll } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { build, createAccount, type Account, type TestApp } from '../helpers/app.js';
+import { putWalkToday } from '../../src/services/walk/putToday.js';
 import { bearer } from '../helpers/fixtures.js';
 
 // The unified sync call (docs/data/sync.md): the envelope, per-section results, and the walk section.
@@ -41,6 +42,17 @@ test('walk: today alone, or history alone', async () => {
   expect((await sync({ up: { walk: { today: { ...TODAY, stepcount: 4300 } } } })).json().results.walk).toEqual({ ok: true, today: 'ok' });
   expect((await row()).stepcount).toBe(4300);
   expect((await sync({ up: { walk: { history: HISTORY } } })).json().results.walk).toEqual({ ok: true, history: 'ok' });
+});
+
+test('walk: within the same day the higher steps, metres and floors are kept (a second device that saw less does not lower them); a new day takes what is sent', async () => {
+  // Through the service itself (the sync route has a rate limit the other tests use up).
+  await putWalkToday(app, a.userid, { ...TODAY, stepcount: 5000, distance: 4000, ascend: 5 });
+  await putWalkToday(app, a.userid, { ...TODAY, stepcount: 4100, distance: 3000, ascend: 2 });
+  expect(await row()).toMatchObject({ stepcount: 5000, distance: 4000, ascend: 5 });
+  await putWalkToday(app, a.userid, { ...TODAY, dtgraph: today + DAY, stepcount: 100, distance: 80, ascend: 0 });
+  expect(await row()).toMatchObject({ dtgraph: today + DAY, stepcount: 100, distance: 80, ascend: 0 });
+  await putWalkToday(app, a.userid, { ...TODAY, stepcount: 4300 });
+  expect((await row()).stepcount).toBe(4300);
 });
 
 test('walk: a history that is refused makes today wait, and says so; today is not written', async () => {
@@ -342,16 +354,24 @@ const syncC = (payload: unknown) => sync(payload, c.phoneToken);
 
 const RANK_KEYS = { Day: 2_900_000_000, Week: 2_900_000_001, Month: 2_900_000_002, Year: 2_900_000_003 };
 
-test('rank: the totals are stored and the place in each period comes back with the user among the people; a request without the first days gets nothing back; a bad one is refused alone', async () => {
+test('rank: the week, month, year and all time totals are stored only when asked (store), the higher kept within a period; a board of fewer than eight is left out; a request without the first days gets nothing back; a bad one is refused alone', async () => {
   c = await createAccount(app);
   await app.pg.writer.query(`INSERT INTO userinfo (userid, fname, lname, weight, seconds_from_gmt, hideprofile, city, state, iso, dateregistered) VALUES ($1, 'Pat', 'Test', 68, 0, false, 'Pune', 'MH', 'IN', 1700000000)`, [c.userid]);
-  const res = await syncC({ up: { rank: { steps: STEPS, keys: RANK_KEYS } } });
-  expect(res.json().results.rank).toEqual({ ok: true });
-  const down = res.json().down.rank;
-  expect(Object.keys(down)).toEqual(['Day', 'Week', 'Month', 'Year', 'All time']);
-  for (const [period, b] of Object.entries(down) as [string, { people: { steps: number; you?: boolean }[] }][]) {
-    expect(b.people.find(p => p.you), period).toMatchObject({ steps: STEPS[period as keyof typeof STEPS] });
-  }
+  await app.pg.writer.query('INSERT INTO walkdata (userid, dtgraph, stepcount) VALUES ($1, 20000 * 86400, 6000)', [c.userid]);
+  const row = async () => (await app.pg.writer.query('SELECT week_key, week_steps, month_steps, year_steps, all_steps FROM walkdata WHERE userid = $1', [c.userid])).rows[0];
+  // Without `store` nothing is kept (every sync may ask; only the foreground and the background save).
+  const asked = await syncC({ up: { rank: { steps: STEPS, keys: RANK_KEYS } } });
+  expect(asked.json().results.rank).toEqual({ ok: true });
+  expect((await row()).week_steps).toBeNull();
+  // With `store` they are; a lower number for the same period does not lower them, a new period starts from what was sent.
+  await syncC({ up: { rank: { steps: STEPS, keys: RANK_KEYS, store: true } } });
+  expect(await row()).toMatchObject({ week_key: String(RANK_KEYS.Week), week_steps: 50000, month_steps: 200000, year_steps: 2000000, all_steps: '5000000' });
+  await syncC({ up: { rank: { steps: { ...STEPS, Week: 40000 }, keys: RANK_KEYS, store: true } } });
+  expect((await row()).week_steps).toBe(50000);
+  await syncC({ up: { rank: { steps: { ...STEPS, Week: 700 }, keys: { ...RANK_KEYS, Week: RANK_KEYS.Week + 7 * 86_400 }, store: true } } });
+  expect(await row()).toMatchObject({ week_key: String(RANK_KEYS.Week + 7 * 86_400), week_steps: 700 });
+  // Fewer than eight people in a period: no block (the phone keeps the one it has).
+  expect(asked.json().down.rank).toEqual({});
   expect((await syncC({ up: { rank: { steps: STEPS } } })).json().down.rank).toBeUndefined();
   const bad = await syncC({ up: { rank: { steps: { Day: -1 } }, device: {} } });
   expect(bad.json().results.rank).toMatchObject({ ok: false });
@@ -397,13 +417,29 @@ test('streakConfig: the levels and texts come whole for a new phone, only the ve
   expect(bad.json().down.streakConfig).toBeUndefined();
 });
 
-test('a private user is left out of the boards (their own place stays); the user\'s rows go with the account', async () => {
+test('a private user is left out of the boards (the flag on the step row follows the profile); the user\'s rows go with the account', async () => {
   await syncC({ up: { profile: { visibility: { hidden: true } } } });
-  expect((await app.pg.writer.query('SELECT is_public FROM step_totals WHERE userid = $1', [c.userid])).rows.every(r => r.is_public === false)).toBe(true);
-  const down = (await syncC({ up: { rank: { steps: STEPS, keys: RANK_KEYS } } })).json().down.rank;
-  expect(down.Day.people.find((p: { you?: boolean }) => p.you)).toMatchObject({ rank: down.Day.rank });
+  expect((await app.pg.writer.query('SELECT is_public FROM walkdata WHERE userid = $1', [c.userid])).rows.every(r => r.is_public === false)).toBe(true);
   await syncC({ up: { profile: { visibility: { hidden: false } } } });
-  expect((await app.pg.writer.query('SELECT is_public FROM step_totals WHERE userid = $1', [c.userid])).rows.every(r => r.is_public === true)).toBe(true);
+  expect((await app.pg.writer.query('SELECT is_public FROM walkdata WHERE userid = $1', [c.userid])).rows.every(r => r.is_public === true)).toBe(true);
   await app.pg.writer.query('DELETE FROM userinfo WHERE userid = $1', [c.userid]);
   await c.remove();
+});
+
+test('watchNames: the model names of the user\'s own watches the server knows; a watch of someone else, an identifier not in the table, and a bad request get nothing', async () => {
+  const mine = '11111111-aaaa-4aaa-8aaa-111111111111';
+  const unknown = '22222222-aaaa-4aaa-8aaa-222222222222';
+  const theirs = '33333333-aaaa-4aaa-8aaa-333333333333';
+  const other = await createAccount(app);
+  await app.pg.writer.query(`INSERT INTO downloads (downloadid, userid, device_type, platform, device_code) VALUES ($1, $2, 'watch', 'watchos', 'Watch6,1'), ($3, $2, 'watch', 'watchos', 'Watch99,1'), ($4, $5, 'watch', 'watchos', 'Watch7,5')`, [mine, a.userid, unknown, theirs, other.userid]);
+  try {
+    const res = await sync({ up: { watchNames: { downloadids: [mine, unknown, theirs] } } });
+    expect(res.json().results).toMatchObject({ watchNames: { ok: true } });
+    expect(res.json().down.watchNames).toEqual({ names: { [mine]: 'Apple Watch Series 6 40mm (GPS)' } });
+    expect((await sync({ up: { watchNames: { downloadids: [] } } })).json().results.watchNames).toMatchObject({ ok: false });
+    expect((await sync({ up: { watchNames: { downloadids: ['nope'] } } })).json().results.watchNames).toMatchObject({ ok: false });
+  } finally {
+    await app.pg.writer.query('DELETE FROM downloads WHERE downloadid = ANY($1::uuid[])', [[mine, unknown, theirs]]);
+    await other.remove();
+  }
 });

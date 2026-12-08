@@ -73,11 +73,14 @@ export const DistanceRankUpSchema = Type.Object(
 /** The `walk` section of `up`: the two bodies of docs/data/api.md section 10, either or both. */
 export const WalkUpSchema = Type.Object({ today: Type.Optional(WalkTodayBodySchema), history: Type.Optional(WalkHistoryBodySchema) }, { additionalProperties: false });
 
-/** The `challengers` section of `up` is a read (docs/data/sync.md section 4c): the step challengers of today. `steps` is the user's total today, counted on the phone, and `day` the label of today (the local date as UTC midnight): the server stores them as the Day total and answers with today's first eight. */
+/** The `challengers` section of `up` is a read (docs/data/sync.md section 4c): the step challengers of today. `steps` is the user's total today, counted on the phone, and `day` the label of today (the local date as UTC midnight): the server ranks it among today's rows and answers with the seven people around it. */
 export const ChallengersUpSchema = Type.Object(
   { steps: Type.Optional(Type.Integer({ minimum: 0, maximum: 1_000_000_000 })), day: Type.Optional(Type.Integer({ minimum: 0, maximum: 4_102_444_800 })) },
   { additionalProperties: false },
 );
+
+/** The `watchNames` section of `up` is a read (docs/data/sync.md section 4j): the install ids of the user's own watches the phone does not have a model name for yet. At most ten. */
+export const WatchNamesUpSchema = Type.Object({ downloadids: Type.Array(Type.String({ pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' }), { minItems: 1, maxItems: 10 }) }, { additionalProperties: false });
 
 /** The `streakLeaders` section of `up` is a read (docs/data/sync.md section 4d): the streak leaderboard window. The user's days come from the streak the phone sent (`days` is ignored). */
 export const StreakLeadersUpSchema = Type.Object({ days: Type.Optional(Type.Integer({ minimum: 0, maximum: 100_000 })) }, { additionalProperties: false });
@@ -155,6 +158,8 @@ export const FeedScrubUpSchema = Type.Object(
 export const RankUpSchema = Type.Object(
   { steps: Type.Optional(Type.Object({ Day: Type.Integer({ minimum: 0, maximum: 1_000_000_000 }), Week: Type.Integer({ minimum: 0, maximum: 1_000_000_000 }), Month: Type.Integer({ minimum: 0, maximum: 1_000_000_000 }), Year: Type.Integer({ minimum: 0, maximum: 1_000_000_000 }), 'All time': Type.Integer({ minimum: 0, maximum: 1_000_000_000 }) }, { additionalProperties: false })),
     keys: Type.Optional(Type.Object({ Day: Type.Integer({ minimum: 0, maximum: 4_102_444_800 }), Week: Type.Integer({ minimum: 0, maximum: 4_102_444_800 }), Month: Type.Integer({ minimum: 0, maximum: 4_102_444_800 }), Year: Type.Integer({ minimum: 0, maximum: 4_102_444_800 }) }, { additionalProperties: false })),
+    /** Keep the week, month, year and all time totals (the phone sets it on the foreground, the background and the start, not on every call). */
+    store: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );

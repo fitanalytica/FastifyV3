@@ -57,23 +57,44 @@ const safeParse = (text: string): unknown => {
   }
 };
 
+/**
+ * One award of a level for a user at a time. A user has one streak running at a time, so two streaks that **overlap in time** are the same streak told by two phones (one signed in on a second phone and started its
+ * own instead of taking the first one's): the level reached in both is awarded once. A `grant` of a level the user already has in an overlapping streak is dropped; consumes are not (a day is covered once already, by
+ * `rowKey`). Pure: `granted` is the levels (lower case) the user's other overlapping streaks have already been paid for.
+ */
+export function withoutDuplicateGrants(rows: LedgerRow[], granted: ReadonlySet<string>): LedgerRow[] {
+  return rows.filter(r => r.type !== 'grant' || !granted.has(r.levelId.toLowerCase()));
+}
+
 /** The events a streak's days imply that `existing` does not have yet. Pure. */
 export function missingRows(derived: LedgerRow[], existing: { type: string; levelId: string; dtgraph: number }[]): LedgerRow[] {
   const have = new Set(existing.map(r => rowKey(r.type, r.levelId, r.dtgraph)));
   return derived.filter(r => !have.has(rowKey(r.type, r.levelId, r.dtgraph)));
 }
 
+/** A streak that has not ended has no end: it overlaps everything after its start. */
+const NO_END = 9_223_372_036_854_775_000n;
+
 type Client = { query: (sql: string, values?: unknown[]) => Promise<{ rowCount: number | null; rows: unknown[] }> };
+
+/** The levels the user was already paid for in **other streaks that overlap this one** (strictly: a streak that ends the day the next starts does not overlap it). */
+const GRANTED_ELSEWHERE = `SELECT DISTINCT lower(p.level_id::text) AS level_id
+  FROM protection_logs p JOIN streak_logs s ON s.streak_id = p.streak_id
+  WHERE p.userid = $1 AND p.transaction_type = 'grant' AND p.streak_id <> $2 AND s.start_date < $4::bigint AND COALESCE(s.end_date, ${NO_END}) > $3::bigint`;
 
 const EXISTING = `SELECT transaction_type AS type, level_id, dtgraph FROM protection_logs WHERE streak_id = $1 AND userid = $2 AND transaction_type IN ('grant', 'consume')`;
 
 /** Appends the events a streak's days imply that its ledger does not have yet (inside the caller's transaction). Nothing is removed or changed; purchases (`iap`) are never touched. */
-export async function writeLedger(c: Client, userid: string, streakId: string, startDate: number, dailyLogs: Logs, settled = 0): Promise<void> {
+export async function writeLedger(c: Client, userid: string, streakId: string, startDate: number, dailyLogs: Logs, settled = 0, endDate: number | null = null): Promise<void> {
   const have = await c.query(EXISTING, [streakId, userid]);
   const existing = (have.rows as { type: string; level_id: string | null; dtgraph: string | number | null }[]).map(r => ({ type: r.type, levelId: r.level_id ?? '', dtgraph: Number(r.dtgraph) }));
   // Only days after the ones the server already held: those are settled, whatever the ledger says of them.
   const firstNew = startDate + settled * DAY;
-  const rows = missingRows(ledgerRows(startDate, dailyLogs).filter(r => r.dtgraph >= firstNew), existing);
+  const fresh = missingRows(ledgerRows(startDate, dailyLogs).filter(r => r.dtgraph >= firstNew), existing);
+  // A level the user was already paid for in an overlapping streak (the same streak told by another phone) is not paid twice.
+  const elsewhere = fresh.some(r => r.type === 'grant') ? await c.query(GRANTED_ELSEWHERE, [userid, streakId, startDate, endDate ?? NO_END.toString()]) : undefined;
+  const granted = new Set((elsewhere?.rows as { level_id: string }[] | undefined)?.map(r => r.level_id) ?? []);
+  const rows = withoutDuplicateGrants(fresh, granted);
   if (!rows.length) {
     return;
   }
@@ -84,6 +105,12 @@ export async function writeLedger(c: Client, userid: string, streakId: string, s
     return `($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, $${b + 6}::protection_logs_transaction_type_enum)`;
   });
   await c.query(`INSERT INTO protection_logs (streak_id, level_id, userid, dtgraph, protection_days, transaction_type) VALUES ${tuples.join(', ')}`, values);
+}
+
+/** The protection days the user has **earned and not spent** (the grants less the consumes: a purchase is the store's, `iap`): what the phone's balance is made of, apart from what was bought. */
+export async function earnedBalance(c: Client, userid: string): Promise<number> {
+  const r = await c.query(`SELECT sum(protection_days) AS balance FROM protection_logs WHERE userid = $1 AND transaction_type IN ('grant', 'consume')`, [userid]);
+  return Number((r.rows[0] as { balance: string | null } | undefined)?.balance ?? 0);
 }
 
 /** The protection days a user has: the sum of their ledger. */

@@ -42,6 +42,11 @@ export interface DevLoginResponse {
   downloadid: string;
 }
 
+/** The answer to `POST /auth/watch-token`: the watch's tokens, and the name of its model when the server knows the identifier it gave ("Apple Watch Ultra 2"). The phone keeps the name; it never goes on to the watch. */
+export interface WatchTokenResponse extends DevLoginResponse {
+  modelName?: string;
+}
+
 export interface LoginResponse extends DevLoginResponse {
   email: string | null;
   /** From the provider, to start the profile's name with (Apple: only on the first sign-in, as the app sent it). */

@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
-import { PERIODS, isPublic, keyOf, previousKey, rankBlockOf, type Board, type Keys, type Period } from './stepTotals.js';
+import { PERIODS, fullBlocks, isPublic, keyOf, previousKey, rankBlockOf, type Board, type Keys, type Period } from './stepTotals.js';
 
 // The distance leaderboard (docs/data/sync.md section 4i): the Ranking card of Activity stats. **Made by the server from the `activities` table**: a user's distance (metres) in the Week, Month, Year and All time is the sum of their
-// activities that are not deleted (`tosend > 0`) by their local day (`dtgraph`). So activities of the old app count as well. The ranking is the one of the steps (`stepTotals.ts`): the rank is one more than the public users with at least as
+// activities that are not deleted and not imported from a file (`tosend` 1 or 2) by their local day (`dtgraph`). So activities of the old app count as well. The ranking is the one of the steps (`stepTotals.ts`): the rank is one more than the public users with at least as
 // much (a tie goes to the other person); a private profile is left out of other people's ranking and still has its own place. There is no day period: a day's distance is one activity.
 
-export const DISTANCE_BOARD: Board = { table: 'distance_totals', column: 'distance_m', field: 'distance' };
-export type DistanceRankDown = Record<Exclude<Period, 'Day'>, { rank: number; of: number; change: number; people: { rank: number; name: string; place: string; distance: number; you?: true; userid?: string }[] }>;
+export const DISTANCE_BOARD: Board = { from: 'distance_totals t', rows: i => `t.period = ${i} AND t.key = $1::bigint`, value: () => 't.distance_m', field: 'distance', previous: true };
+export type DistanceRankDown = Partial<Record<Exclude<Period, 'Day'>, { rank: number; of: number; change: number; people: { rank: number; name: string; place: string; distance: number; you?: true; userid?: string }[] }>>;
 
 /** A rebuild of a period's current rows is not repeated for this long (seconds); all time (the whole table) for longer. */
 export const REBUILD_EVERY = 600;
@@ -57,7 +57,7 @@ async function rebuild(app: FastifyInstance, r: { index: number; key: number; en
     `INSERT INTO distance_totals (userid, period, key, distance_m, is_public, ddate)
      SELECT a.userid, $1::smallint, $2::bigint, sum(a.distance), NOT coalesce(u.hideprofile, false), $4::bigint
        FROM activities a JOIN userinfo u ON u.userid = a.userid
-      WHERE a.tosend > 0 AND a.distance > 0 AND a.dtgraph >= $2 AND ($3::bigint IS NULL OR a.dtgraph < $3)
+      WHERE a.tosend IN (1, 2) AND a.distance > 0 AND a.dtgraph >= $2 AND ($3::bigint IS NULL OR a.dtgraph < $3)
       GROUP BY a.userid, u.hideprofile
      ON CONFLICT (userid, period, key) DO UPDATE SET distance_m = EXCLUDED.distance_m, is_public = EXCLUDED.is_public, ddate = EXCLUDED.ddate`,
     [r.index, r.key, r.end, started],
@@ -101,7 +101,7 @@ async function ownTotals(app: FastifyInstance, userid: string, keys: Keys): Prom
   for (const p of periods) {
     const key = keyOf(keys, p);
     const end = p === 'All time' ? null : periodRange(p, key).end;
-    const r = await app.pg.writer.query<{ d: string | null }>('SELECT sum(distance) AS d FROM activities WHERE userid = $1 AND tosend > 0 AND distance > 0 AND dtgraph >= $2 AND ($3::bigint IS NULL OR dtgraph < $3)', [userid, key, end]);
+    const r = await app.pg.writer.query<{ d: string | null }>('SELECT sum(distance) AS d FROM activities WHERE userid = $1 AND tosend IN (1, 2) AND distance > 0 AND dtgraph >= $2 AND ($3::bigint IS NULL OR dtgraph < $3)', [userid, key, end]);
     const metres = Number(r.rows[0].d ?? 0);
     out[p] = metres;
     const index = PERIODS.indexOf(p);
@@ -126,5 +126,6 @@ export async function readDistanceRank(app: FastifyInstance, userid: string, key
   const isPub = await isPublic(app, userid);
   const periods = ['Week', 'Month', 'Year', 'All time'] as const;
   const blocks = await Promise.all(periods.map(p => rankBlockOf(app, DISTANCE_BOARD, userid, p, PERIODS.indexOf(p), keys, own[p], isPub)));
-  return Object.fromEntries(periods.map((p, i) => [p, blocks[i]])) as unknown as DistanceRankDown;
+  // A period with fewer than eight people is left out: the phone keeps the one it has until it is full.
+  return fullBlocks(periods, blocks) as unknown as DistanceRankDown;
 }

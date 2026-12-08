@@ -18,11 +18,14 @@ test('a phone sends the route preview with the activity and the server stores it
   expect(await stored(a.activityid)).toEqual(PREVIEW);
 });
 
-test('an activity sent without one has none (NULL), and a JSON null is NULL too', async () => {
-  const [a, b] = [activity(me.phoneDownloadid), activity(me.phoneDownloadid, { route_preview: null })];
-  await send([a, b]);
+test('an activity sent without one has none (NULL) when it has no track, and a JSON null is the same; with a track the server makes one (the watch sends none)', async () => {
+  const noTrack = { activitylat: null, activitylon: null, activitytimenow: null, activityelevation: null, activitydistance: null };
+  const [a, b, c] = [activity(me.phoneDownloadid, noTrack), activity(me.phoneDownloadid, { ...noTrack, route_preview: null }), activity(me.phoneDownloadid, { route_preview: null })];
+  await send([a, b, c]);
   expect(await stored(a.activityid)).toBeNull();
   expect(await stored(b.activityid)).toBeNull();
+  const made = (await stored(c.activityid)) as { p: number[] };
+  expect(made.p.slice(0, 2)).toEqual([1297160, 7759457]); // the start point, then the steps
 });
 
 test('a bad preview refuses that item only, with its reason', async () => {
@@ -33,7 +36,7 @@ test('a bad preview refuses that item only, with its reason', async () => {
 });
 
 test('a resend only ever fills the preview in: it never replaces one (the track a preview is made from does not change)', async () => {
-  const none = activity(me.phoneDownloadid);
+  const none = activity(me.phoneDownloadid, { activitylat: null, activitylon: null, activitytimenow: null, activityelevation: null, activitydistance: null });
   const had = activity(me.phoneDownloadid, { route_preview: PREVIEW });
   await send([none, had]);
   await send([{ ...none, route_preview: PREVIEW }, { ...had, route_preview: { p: [9, 9, 9, 9] } }]);

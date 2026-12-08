@@ -40,7 +40,7 @@ afterAll(async () => {
 const PREVIEW = { p: [1297160, 7759457, 12, -4, 3, 1] };
 
 test('the recent activities, a user can have several, newest first, with the small part of each: the summary and the route preview, never the track', async () => {
-  const older = activity(a.phoneDownloadid, { startdate: T - 7200, enddate: T - 3600 });
+  const older = activity(a.phoneDownloadid, { startdate: T - 7200, enddate: T - 3600, activitylat: null, activitylon: null, activitytimenow: null, activityelevation: null, activitydistance: null }); // indoor: no track, so no preview
   const newer = activity(a.phoneDownloadid, { startdate: T, enddate: T + 1800, route_preview: PREVIEW });
   await post(a, [older, newer]);
   const posts = (await mine()).filter((p) => p.author.userid === a.userid);

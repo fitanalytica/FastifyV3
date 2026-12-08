@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import type { ActivityInput, ActivityResult, AuthInfo, WrittenRow } from '../../types/index.js';
+import type { ActivityInput, ActivityResult, ActivityWeather, AuthInfo, WrittenRow } from '../../types/index.js';
 import { collectDownloadIds, parseActivity } from './validate.js';
+import { previewFromTrack } from './preview.js';
+import { getWeather } from '../weather/getWeather.js';
 
 // docs/data/api.md section 2, server.md section 2, format.md section 1.
 export const MAX_BATCH = 20;
@@ -35,7 +37,20 @@ ON CONFLICT (activityid) DO UPDATE
        media_v2    = CASE WHEN activities.tosend > 0 THEN EXCLUDED.media_v2    ELSE activities.media_v2    END,
        description = CASE WHEN activities.tosend > 0 THEN EXCLUDED.description ELSE activities.description END,
        -- the route preview is made from the track, which a resend never changes: it is only ever filled in, never replaced
-       route_preview = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.route_preview, EXCLUDED.route_preview) ELSE activities.route_preview END
+       route_preview = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.route_preview, EXCLUDED.route_preview) ELSE activities.route_preview END,
+       -- the weather and the place are filled in the same way: the watch uploads without them and the phone (or the server) finds them later; what is there is never replaced
+       temp        = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.temp,        EXCLUDED.temp)        ELSE activities.temp        END,
+       realfeel    = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.realfeel,    EXCLUDED.realfeel)    ELSE activities.realfeel    END,
+       humidity    = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.humidity,    EXCLUDED.humidity)    ELSE activities.humidity    END,
+       wind        = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.wind,        EXCLUDED.wind)        ELSE activities.wind        END,
+       uvi         = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.uvi,         EXCLUDED.uvi)         ELSE activities.uvi         END,
+       aqi         = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.aqi,         EXCLUDED.aqi)         ELSE activities.aqi         END,
+       weathericon = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.weathericon, EXCLUDED.weathericon) ELSE activities.weathericon END,
+       weather     = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.weather,     EXCLUDED.weather)     ELSE activities.weather     END,
+       -- and the place (a watch activity's is found by the phone)
+       city        = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.city,  EXCLUDED.city)  ELSE activities.city  END,
+       state       = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.state, EXCLUDED.state) ELSE activities.state END,
+       iso         = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.iso,   EXCLUDED.iso)   ELSE activities.iso   END
    WHERE activities.userid = EXCLUDED.userid
 RETURNING activityid, tosend, (xmax = 0) AS inserted`;
 
@@ -43,6 +58,47 @@ async function write(app: FastifyInstance, items: ActivityInput[], userid: strin
   const r = await app.pg.writer.query(SQL, [JSON.stringify(items), userid, tosend]);
   return new Map<string, WrittenRow>(
     r.rows.map((x) => [x.activityid as string, { tosend: Number(x.tosend), inserted: x.inserted as boolean }]));
+}
+
+/** An activity that ended longer ago than this gets no weather from the server: the weather it can look up is the weather now (seconds). */
+export const WEATHER_WINDOW_S = 6 * 3600;
+
+const WEATHER_COLUMNS = 'activityid, temp, realfeel, humidity, wind, uvi, aqi, weathericon, weather';
+const toWeather = (r: Record<string, unknown>): ActivityWeather => ({
+  temp: Number(r.temp), realfeel: Number(r.realfeel ?? r.temp), humidity: Number(r.humidity ?? 0), wind: Number(r.wind ?? 0), uvi: Number(r.uvi ?? 0), aqi: Number(r.aqi ?? 3),
+  weathericon: String(r.weathericon ?? ''), weather: String(r.weather ?? ''),
+});
+
+/**
+ * The weather of the watch's activities that came without any, for the answer to the watch (and for the row): **the one already stored** (the phone found it first) or else **the server's own** (`POST /weather`'s provider, at the
+ * activity's start point; only for an activity that ended within `WEATHER_WINDOW_S`, with a start point). Sets the item's weather columns so the row has it. A failed lookup is left: the watch asks again with its next upload.
+ * Nothing for a phone's upload. Returns the weather by activity id.
+ */
+async function weatherForWatch(app: FastifyInstance, auth: AuthInfo, good: { row: ActivityInput }[], userid: string, now: number): Promise<Map<string, ActivityWeather>> {
+  const found = new Map<string, ActivityWeather>();
+  if (auth.deviceType !== 'watch') return found;
+  const missing = good.map((g) => g.row).filter((r) => (r.temp === null || r.temp === undefined) && !r.weather);
+  if (!missing.length) return found;
+  const have = await app.pg.writer.query(`SELECT ${WEATHER_COLUMNS} FROM activities WHERE userid = $1 AND activityid = ANY($2::uuid[]) AND temp IS NOT NULL`, [userid, missing.map((r) => r.activityid)]);
+  const stored = new Map<string, Record<string, unknown>>(have.rows.map((x) => [x.activityid as string, x]));
+  await Promise.all(missing.map(async (r) => {
+    let w: ActivityWeather | undefined;
+    const row = stored.get(r.activityid);
+    if (row) {
+      w = toWeather(row);
+    } else if (now - r.enddate <= WEATHER_WINDOW_S && !(r.lat === 0 && r.lon === 0)) {
+      try {
+        const l = await getWeather(r.lat, r.lon);
+        w = { temp: Math.round(l.temp), realfeel: Math.round(l.feels_like), humidity: Math.round(l.humidity), wind: l.wind_speed, uvi: l.uvi, aqi: Math.round(l.aqi), weathericon: l.weather_icon, weather: l.weather_description };
+      } catch {
+        // no provider answered: the activity goes without, and the watch is not told
+      }
+    }
+    if (!w) return;
+    Object.assign(r, { temp: w.temp, realfeel: w.realfeel, humidity: w.humidity, wind: w.wind, uvi: w.uvi, aqi: w.aqi, weathericon: w.weathericon, weather: w.weather });
+    found.set(r.activityid, w);
+  }));
+  return found;
 }
 
 const DOWNLOADS = 'SELECT downloadid FROM downloads WHERE userid = $1 AND downloadid = ANY($2::uuid[])';
@@ -79,13 +135,23 @@ export async function upsertBatch(app: FastifyInstance, auth: AuthInfo, activiti
     else { slot.set(p.row.activityid, good.length); good.push({ i, row: p.row }); }
   });
 
+  // The watch uploads without weather: the phone's, or the server's own, goes back in the answer so the watch can fill its copy.
+  const weather = await weatherForWatch(app, auth, good, auth.userid, Math.floor(Date.now() / 1000));
   const answer = (i: number, id: string, m: Map<string, WrittenRow>) => {
     const hit = m.get(id);
+    const w = weather.get(id);
     results[i] = !hit ? { activityid: id, status: 'invalid', error: 'not_owner' }
       : hit.tosend === 0 ? { activityid: id, status: 'deleted', tosend: 0 }
-      : { activityid: id, status: hit.inserted ? 'created' : 'exists', tosend: hit.tosend };
+      : { activityid: id, status: hit.inserted ? 'created' : 'exists', tosend: hit.tosend, ...(w ? { weather: w } : {}) };
   };
 
+  // An activity that came with no route preview but has a track (the watch uploads on its own and makes none) gets one here, so its feed card has its map instead of "Indoor".
+  for (const g of good) {
+    if (!g.row.route_preview) {
+      const made = previewFromTrack(g.row);
+      if (made) g.row.route_preview = made;
+    }
+  }
   if (good.length) {
     try {
       const m = await write(app, good.map((g) => g.row), auth.userid, tosend);

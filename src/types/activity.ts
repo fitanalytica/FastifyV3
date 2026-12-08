@@ -41,9 +41,21 @@ export interface ActivityInput {
 
 export type ActivityStatus = 'created' | 'exists' | 'deleted';
 
-/** One answer per item sent, in the order sent (api.md section 2). */
+/** The weather of an activity as its columns hold it (`temp` and `realfeel` in kelvin, `wind` in km/h): what the server gives back to the watch for an activity it uploaded without (docs/data/watch.md). */
+export interface ActivityWeather {
+  temp: number;
+  realfeel: number;
+  humidity: number;
+  wind: number;
+  uvi: number;
+  aqi: number;
+  weathericon: string;
+  weather: string;
+}
+
+/** One answer per item sent, in the order sent (api.md section 2). `weather` is there only in the answer to a **watch** upload, for an activity the watch sent without any: the server's own, or the one the phone found first. */
 export type ActivityResult =
-  | { activityid: string; status: ActivityStatus; tosend: number }
+  | { activityid: string; status: ActivityStatus; tosend: number; weather?: ActivityWeather }
   | { activityid: string | null; status: 'invalid'; error: string };
 
 export interface BatchResponse {

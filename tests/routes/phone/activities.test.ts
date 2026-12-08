@@ -31,6 +31,20 @@ test('creates a row: owner from the token, tosend from the device, geom from lat
   expect(r.city).toBe('Bengaluru');
 });
 
+test('an activity that comes with no route preview (the watch uploads on its own) gets one made from its track; one that comes with a preview keeps it; an indoor one has none', async () => {
+  const track = { activitylat: Array(40).fill(0), activitylon: [0, ...Array(39).fill(25)], activitytimenow: Array.from({ length: 40 }, (_, i) => (i === 0 ? 0 : 1)), activityelevation: Array(40).fill(900), activitydistance: null };
+  const plain = act({ ...track, route_preview: null });
+  const given = act({ ...track, route_preview: { p: [1297160, 7759457, 5, 5] } });
+  const indoor = act({ activitylat: null, activitylon: null, activitytimenow: null, activityelevation: null, activitydistance: null, route_preview: null });
+  await post(me.phoneToken, [plain, given, indoor]);
+  const row = async (a: { activityid: string }) => (await activityRow(app, a.activityid)).route_preview;
+  const made = await row(plain);
+  expect(made.p.slice(0, 2)).toEqual([1297160, 7759457]);
+  expect(made.p.length).toBeGreaterThanOrEqual(4);
+  expect(await row(given)).toEqual({ p: [1297160, 7759457, 5, 5] });
+  expect(await row(indoor)).toBeNull();
+});
+
 test('an activity imported from a file is kept with tosend 3: the owner has it, the feed and the profile and the leaderboard do not', async () => {
   const a = act({ activitydetail_v2: { enc: 1, tz: 19800, breaks: [], src: 'file' } });
   const res = await send([a]);

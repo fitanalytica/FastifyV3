@@ -46,29 +46,69 @@ function rdp(xs: number[], ys: number[], tolerance: number): { i: number; d: num
 }
 
 /**
- * The preview of a track given as absolute points in 1e-5 degrees, or null when there are fewer than two (an indoor activity). Points on top of each other are
- * thinned first (a phone standing still jitters), then RDP at 6 m; if more than 120 points are left, the 120 that stick out most are kept.
+ * Which points of a track the preview keeps (indices): points on top of each other are thinned first (a phone standing still jitters), then RDP at 6 m; if more than 120 points are left, the 120 that stick out most
+ * are kept; the two ends always stay, and so do the points in `must` (the two ends of a gap). The same rule as the phone's `previewIndices`. `null` with fewer than two points.
  */
-export function routePreview(lat: number[], lon: number[]): RoutePreview | null {
+export function previewIndices(lat: number[], lon: number[], must: number[] = []): number[] | null {
   const n = Math.min(lat.length, lon.length);
   if (n < 2) return null;
+  const forced = new Set(must);
   const cos = Math.cos((lat[0] / 1e5) * Math.PI / 180);
   const xs = Array.from({ length: n }, (_, i) => (lon[i] - lon[0]) * M_PER_UNIT * cos);
   const ys = Array.from({ length: n }, (_, i) => (lat[i] - lat[0]) * M_PER_UNIT);
-  // thin points within 1.5 m of the last kept one (a quarter of the tolerance), keeping the last point
+  // thin points within 1.5 m of the last kept one (a quarter of the tolerance), keeping the last point and the points that must stay
   const thinned: number[] = [0];
   for (let i = 1; i < n - 1; i++) {
     const last = thinned[thinned.length - 1];
-    if (Math.hypot(xs[i] - xs[last], ys[i] - ys[last]) >= PREVIEW_TOLERANCE_M / 4) thinned.push(i);
+    if (forced.has(i) || Math.hypot(xs[i] - xs[last], ys[i] - ys[last]) >= PREVIEW_TOLERANCE_M / 4) thinned.push(i);
   }
   thinned.push(n - 1);
   const tx = thinned.map((i) => xs[i]), ty = thinned.map((i) => ys[i]);
+  const stay = thinned.map((i, k) => (forced.has(i) && k > 0 && k < thinned.length - 1 ? k : -1)).filter((k) => k >= 0);
   // every point that sticks out more than the tolerance; if that is more than fit, the ones that stick out most (the two ends always stay)
-  const found = rdp(tx, ty, PREVIEW_TOLERANCE_M).sort((p, q) => q.d - p.d).slice(0, PREVIEW_POINTS - 2).map((f) => f.i);
-  const points = [0, ...found.sort((p, q) => p - q), tx.length - 1].map((k) => thinned[k]);
+  const found = rdp(tx, ty, PREVIEW_TOLERANCE_M)
+    .filter((f) => !stay.includes(f.i))
+    .sort((p, q) => q.d - p.d)
+    .slice(0, Math.max(PREVIEW_POINTS - 2 - stay.length, 0))
+    .map((f) => f.i);
+  return [0, ...[...found, ...stay].sort((p, q) => p - q), tx.length - 1].map((k) => thinned[k]);
+}
+
+/** A pause moved across is a gap worth drawing only when it is at least this far (metres): the phone's `MIN_GAP_M`. */
+export const MIN_GAP_M = 10;
+
+/** The gaps worth drawing: the breaks (a pause came before that point) across which the walker moved `MIN_GAP_M` or more; at most 20, the longest, in order. */
+export function gapsOf(lat: number[], lon: number[], breaks: number[] | undefined): number[] {
+  const n = Math.min(lat.length, lon.length);
+  if (!breaks?.length || n < 2) return [];
+  const cos = Math.cos((lat[0] / 1e5) * Math.PI / 180);
+  return breaks
+    .filter((i) => Number.isInteger(i) && i > 0 && i < n)
+    .map((i) => ({ i, d: Math.hypot((lon[i] - lon[i - 1]) * M_PER_UNIT * cos, (lat[i] - lat[i - 1]) * M_PER_UNIT) }))
+    .filter((g) => g.d >= MIN_GAP_M)
+    .sort((x, y) => y.d - x.d)
+    .slice(0, MAX_GAPS)
+    .map((g) => g.i)
+    .sort((x, y) => x - y);
+}
+
+/**
+ * The preview of a track given as absolute points in 1e-5 degrees, or null when there are fewer than two (an indoor activity). `zones` (the speed class, a digit 0-3, at each point of the track) adds `z`, one digit for each
+ * line between two kept points (the class at the middle of what it covers); `breaks` (the points a pause came before) adds `b`, where the gaps are. The same as the phone's `routePreview`.
+ */
+export function routePreview(lat: number[], lon: number[], zones?: number[], breaks?: number[]): RoutePreview | null {
+  const gaps = gapsOf(lat, lon, breaks);
+  const points = previewIndices(lat, lon, gaps.flatMap((i) => [i - 1, i]));
+  if (!points) return null;
   const p = [lat[points[0]], lon[points[0]]];
   for (let i = 1; i < points.length; i++) p.push(lat[points[i]] - lat[points[i - 1]], lon[points[i]] - lon[points[i - 1]]);
-  return { p };
+  const at = new Map(points.map((k, j) => [k, j]));
+  const b = gaps.flatMap((i) => (at.get(i) !== undefined && at.get(i - 1) === (at.get(i) as number) - 1 ? [at.get(i) as number] : []));
+  const extra = b.length ? { b } : {};
+  if (!zones || zones.length === 0) return { p, ...extra };
+  let z = '';
+  for (let j = 0; j + 1 < points.length; j++) z += zones[Math.min(Math.floor((points[j] + points[j + 1]) / 2), zones.length - 1)];
+  return { p, z, ...extra };
 }
 
 /** The preview's points as absolute `[lat, lon]` in 1e-5 degrees (what the phone does to draw it). */
@@ -96,4 +136,99 @@ export function isRoutePreview(v: unknown): v is RoutePreview {
   const b = (v as { b?: unknown }).b;
   const points = p.length / 2;
   return b === undefined || (Array.isArray(b) && b.length <= MAX_GAPS && b.every((n, i) => Number.isInteger(n) && (n as number) >= 1 && (n as number) < points && (i === 0 || (n as number) > (b[i - 1] as number))));
+}
+
+// The speed classes of a track, as the phone works them out for the Details route and the feed colours (`zonesAlong` in `features/activity/routeZones.ts`): the track is cut in stretches of 60 active seconds and each is given the class of
+// the speed it was covered at. The numbers are the phone's.
+const STRETCH_S = 60;
+const MIN_STRETCH_S = 20;
+const ZONE_EDGES = { foot: [4.8, 6.0, 8.3], ride: [15, 20, 26] } as const;
+const PAUSE_STEP_S = 1;
+/** The longest an activity's active time may be for its colours to be made (seconds): three days. */
+const MAX_ACTIVE_S = 3 * 86_400;
+const EARTH_M = 6_371_000;
+const rad = (deg: number) => (deg * Math.PI) / 180;
+const haversine = (lon1: number, lat1: number, lon2: number, lat2: number) => {
+  const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;
+  return 2 * EARTH_M * Math.asin(Math.sqrt(a));
+};
+
+function valueAt(axis: number[], values: number[], x: number): number {
+  const last = axis.length - 1;
+  if (x <= axis[0]) return values[0];
+  if (x >= axis[last]) return values[last];
+  let lo = 1, hi = last;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (axis[mid] < x) lo = mid + 1; else hi = mid;
+  }
+  const span = axis[lo] - axis[lo - 1];
+  return values[lo - 1] + (span > 0 ? ((x - axis[lo - 1]) / span) * (values[lo] - values[lo - 1]) : 0);
+}
+
+/** The class (0-3: slow walk, fast walk, slow run, fast run) at each point: the speed over the 60-second stretch the point is in. */
+export function zonesAlong(time: number[], cum: number[], ride: boolean): number[] {
+  const n = Math.min(time.length, cum.length);
+  if (n < 2 || !(time[n - 1] > 0)) return [];
+  const total = time[n - 1];
+  let stretches = Math.max(Math.floor(total / STRETCH_S), 1);
+  if (stretches > 1 && total - (stretches - 1) * STRETCH_S < MIN_STRETCH_S) stretches -= 1;
+  const length = total / stretches;
+  const edges = ZONE_EDGES[ride ? 'ride' : 'foot'];
+  const classes: number[] = [];
+  for (let k = 0; k < stretches; k++) {
+    const meters = valueAt(time, cum, (k + 1) * length) - valueAt(time, cum, k * length);
+    const kmh = (meters / length) * 3.6;
+    const at = edges.findIndex((edge) => kmh < edge);
+    classes.push(at === -1 ? edges.length : at);
+  }
+  return Array.from({ length: n }, (_, i) => classes[Math.min(Math.floor(time[i] / length), stretches - 1)]);
+}
+
+const isNumbers = (v: unknown): v is number[] => Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x));
+
+/** Walk, run or ride from the pace, when no type was stored: the phone's `activityKind`. */
+const rideByPace = (distanceM: number, durationSec: number) => distanceM > 0 && durationSec > 0 && durationSec / (distanceM / 1000) < 240;
+
+/**
+ * The preview of an activity that came without one (the watch uploads on its own and sends none), made from its track as stored, the same as the phone makes it: the arrays are increments from the start point (`lat`, `lon`, degrees) and
+ * the times from `startdate`, as the restore reads them (format.md section 2). It has the speed colours (`z`) and the gaps (`b`) when the track has times and pauses, so the feed card matches the Details route. `null` when it has no
+ * usable track.
+ */
+export function previewFromTrack(a: {
+  lat?: number | null; lon?: number | null; startdate?: number | null; distance?: number | null; duration?: number | null;
+  activitylat?: number[] | null; activitylon?: number[] | null; activitytimenow?: number[] | null; activitydetail_v2?: Record<string, unknown> | null;
+}): RoutePreview | null {
+  const { lat, lon, activitylat, activitylon } = a;
+  if (typeof lat !== 'number' || typeof lon !== 'number' || !isNumbers(activitylat) || !isNumbers(activitylon)) return null;
+  const absolute = (increments: number[], start: number) => { let acc = start; return increments.map((d) => (acc += d)); };
+  const la = absolute(activitylat, Math.round(lat * 1e5));
+  const lo = absolute(activitylon, Math.round(lon * 1e5));
+  const detail = a.activitydetail_v2 ?? null;
+  const breaks = Array.isArray(detail?.breaks) ? (detail!.breaks as unknown[]).filter((i): i is number => Number.isInteger(i) && (i as number) > 0) : [];
+  const n = Math.min(la.length, lo.length);
+  let zones: number[] | undefined;
+  if (n >= 2 && typeof a.startdate === 'number' && isNumbers(a.activitytimenow) && a.activitytimenow.length >= n) {
+    // The track as the phone reads it: the distance from the coordinates (none across a pause), stretched to the saved distance when it is within a quarter of it; the active time with a second for a pause.
+    const times = absolute(a.activitytimenow, a.startdate);
+    const paused = new Set(breaks.filter((i) => i > 0 && i < n));
+    const cum = [0];
+    for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (paused.has(i) ? 0 : haversine(lo[i - 1] / 1e5, la[i - 1] / 1e5, lo[i] / 1e5, la[i] / 1e5)));
+    const distanceM = a.distance ?? 0;
+    const ratio = distanceM > 0 && cum[n - 1] > 0 ? distanceM / cum[n - 1] : 1;
+    const scale = ratio >= 0.8 && ratio <= 1.25 ? ratio : 1;
+    const wall: number[] = [];
+    const active: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const at = Math.max(i ? wall[i - 1] : 0, times[i] - times[0]);
+      wall.push(at);
+      active.push(i === 0 ? 0 : active[i - 1] + (paused.has(i) ? PAUSE_STEP_S : at - wall[i - 1]));
+    }
+    const type = detail?.type;
+    const ride = (type === 'walk' || type === 'run' || type === 'ride' ? type : rideByPace(distanceM, a.duration ?? 0) ? 'ride' : 'walk') === 'ride';
+    // Times that make no sense (a client's mistake) give no colours: the cost of the classes grows with the time, and nothing lasts more than a few days.
+    const found = active[n - 1] <= MAX_ACTIVE_S ? zonesAlong(active, cum.map((c) => c * scale), ride) : [];
+    if (found.length) zones = found;
+  }
+  return routePreview(la, lo, zones, breaks);
 }

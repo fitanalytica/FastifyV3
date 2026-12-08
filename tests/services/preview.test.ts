@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest';
-import { PREVIEW_POINTS, isRoutePreview, previewPoints, routePreview } from '../../src/services/activities/preview.js';
+import { PREVIEW_POINTS, isRoutePreview, previewFromTrack, previewPoints, routePreview } from '../../src/services/activities/preview.js';
 
 // 1e-5 degrees. At 12.97 N: 1 unit of latitude is 1.113 m, 1 unit of longitude about 1.085 m.
 const line = (n: number, dlat = 0, dlon = 20) => ({ lat: Array.from({ length: n }, (_, i) => 1297160 + i * dlat), lon: Array.from({ length: n }, (_, i) => 7759457 + i * dlon) });
@@ -80,4 +80,60 @@ test('gaps (b): rising positions of the points after a gap, none of the first, u
   const many = Array.from({ length: 60 }, (_, i) => i); // 30 points
   expect(isRoutePreview({ p: many, b: Array.from({ length: 20 }, (_, i) => i + 1) })).toBe(true);
   expect(isRoutePreview({ p: many, b: Array.from({ length: 21 }, (_, i) => i + 1) })).toBe(false);
+});
+
+// A track of 40 points, 60 s each 2 m... built as the wire form: increments from the start point (1e-5 degrees) and from startdate.
+const walkTrack = (metresPerSecond: number, seconds = 150, extra: Record<string, unknown> = {}) => {
+  const unitsPerSecond = metresPerSecond / 1.1132; // north: 1 unit of latitude is 1.1132 m
+  const lat = Array.from({ length: seconds }, (_, i) => (i === 0 ? 0 : Math.round((i * unitsPerSecond)) - Math.round(((i - 1) * unitsPerSecond))));
+  return {
+    lat: 12.9716, lon: 77.59457, startdate: 1_700_000_000, distance: Math.round(metresPerSecond * seconds), duration: seconds,
+    activitylat: lat, activitylon: Array(seconds).fill(0), activitytimenow: Array.from({ length: seconds }, (_, i) => (i === 0 ? 0 : 1)),
+    activitydetail_v2: { enc: 1, type: 'walk' }, ...extra,
+  };
+};
+
+test('a preview from a stored track (increments from the start point, as the watch uploads it): the start, then the steps; none without a usable track', () => {
+  const made = previewFromTrack({ lat: 12.9716, lon: 77.59457, activitylat: Array(60).fill(0), activitylon: [0, ...Array(59).fill(20)] })!;
+  expect(previewPoints(made)).toEqual([[1297160, 7759457], [1297160, 7759457 + 59 * 20]]);
+  expect(made.z).toBeUndefined(); // no times: one colour
+  expect(previewFromTrack({ lat: 12.9716, lon: 77.59457, activitylat: null, activitylon: null })).toBeNull();
+  expect(previewFromTrack({ lat: 12.9716, lon: 77.59457, activitylat: [0], activitylon: [0] })).toBeNull();
+  expect(previewFromTrack({ lat: null, lon: 77.59457, activitylat: [0, 1], activitylon: [0, 1] })).toBeNull();
+  expect(previewFromTrack({ lat: 12.9716, lon: 77.59457, activitylat: [0, Number.NaN], activitylon: [0, 1] })).toBeNull();
+});
+
+test('with times the preview has the speed colours as the phone works them out: a slow walk is 0, a fast walk 1, a run 2 or 3; a ride has its own speeds', () => {
+  const digits = (mps: number, extra: Record<string, unknown> = {}) => new Set(previewFromTrack(walkTrack(mps, 150, extra))!.z!.split(''));
+  expect(digits(1.0)).toEqual(new Set(['0']));   // 3.6 km/h
+  expect(digits(1.5)).toEqual(new Set(['1']));   // 5.4 km/h
+  expect(digits(2.0)).toEqual(new Set(['2']));   // 7.2 km/h
+  expect(digits(3.0)).toEqual(new Set(['3']));   // 10.8 km/h
+  // The same speed as a ride is a slow one.
+  expect(digits(3.0, { activitydetail_v2: { enc: 1, type: 'ride' } })).toEqual(new Set(['0']));
+  // One digit for each line of the preview.
+  const made = previewFromTrack(walkTrack(1.5))!;
+  expect(made.z!.length).toBe(made.p.length / 2 - 1);
+  expect(isRoutePreview(made)).toBe(true);
+});
+
+test('a pause moved across is marked as a gap (b) and keeps the two points either side of it; a pause across less than 10 m is not', () => {
+  // 100 points 1.5 m a second, with a 40 m jump after point 50 (a pause, then on from another spot).
+  const base = walkTrack(1.5, 100);
+  const lat = [...base.activitylat];
+  lat[50] += Math.round(40 / 1.1132);
+  const far = previewFromTrack({ ...base, activitylat: lat, activitydetail_v2: { enc: 1, type: 'walk', breaks: [50] } })!;
+  expect(far.b).toBeDefined();
+  expect(far.b!.length).toBe(1);
+  expect(isRoutePreview(far)).toBe(true);
+  const near = previewFromTrack({ ...base, activitydetail_v2: { enc: 1, type: 'walk', breaks: [50] } })!;
+  expect(near.b).toBeUndefined();
+});
+
+test('times that make no sense give the points without colours, and do not take long (a client may send anything)', () => {
+  const t = Date.now();
+  const made = previewFromTrack({ ...walkTrack(1.5, 100), activitytimenow: Array.from({ length: 100 }, (_, i) => 1_731_480_000 + i) })!; // each "increment" is a whole epoch time
+  expect(made.z).toBeUndefined();
+  expect(made.p.length).toBeGreaterThanOrEqual(4);
+  expect(Date.now() - t).toBeLessThan(1000);
 });

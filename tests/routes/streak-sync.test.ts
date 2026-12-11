@@ -7,6 +7,11 @@ import { bearer } from '../helpers/fixtures.js';
 // together make more requests than the rate limit allows in a minute.
 let app: TestApp;
 let c: Account;
+/** The restore snapshot (GET /restore): a finished user's everything small. The test accounts are made at stage 0, so the journey is finished first. */
+const snapshot = async (acc: { userid: string; phoneToken: string }) => {
+  await app.pg.writer.query('UPDATE userlogin SET stage = 4 WHERE userid = $1', [acc.userid]);
+  return (await app.inject({ url: '/phone/v3/restore', headers: bearer(acc.phoneToken) })).json();
+};
 const sync = (payload: unknown, token = c.phoneToken) => app.inject({ method: 'POST', url: '/phone/v3/sync', headers: bearer(token), payload: payload as object });
 const L0 = '9129d0f8-54c9-4ba4-a61a-0ad9169d8077';
 const L1 = '04de35bc-2808-4ba1-8289-33b22e2632e0';
@@ -160,9 +165,7 @@ test('the restore gives the streak to carry on, the earlier ones as lines, and t
   await ledger('consume', -1, running);
   await ledger('grant', 2, ended);
   await ledger('iap', 25, null);
-  const res = await sync({ restore: { streak: true } }, mine.phoneToken);
-  expect(res.json().results.restore).toEqual({ ok: true });
-  const down = res.json().down.restore.streak;
+  const down = (await snapshot(mine)).streak;
   expect(down.current).toMatchObject({ streak_id: running, status: 'in_progress', goal: 8000, start_date: START, end_date: null, duration: 3 });
   expect(down.current.daily_logs[0].logs).toHaveLength(4);
   expect(down.past.map((p: { streak_id: string; duration: number }) => [p.streak_id, p.duration])).toEqual([[ended, 2], [older, 4]]);
@@ -171,13 +174,12 @@ test('the restore gives the streak to carry on, the earlier ones as lines, and t
   expect(down.past[0].daily_logs[0].logs).toHaveLength(3);
   // 2 + 2 - 1: what was earned and spent; the 25 bought are the store state's.
   expect(down.balance).toBe(3);
-  // Without the ask it is not sent; for a user who never had a streak there is nothing.
-  expect((await sync({ restore: { walk: true } }, mine.phoneToken)).json().down.restore.streak).toBeUndefined();
-  const none = (await sync({ restore: { streak: true } })).json().down.restore.streak;
+  // For a user who never had a streak there is nothing.
+  const none = (await snapshot(c)).streak;
   expect(none).toEqual({ current: null, past: [], balance: 0 });
   // The newest that ended is the one to carry on when none is running.
   await app.pg.writer.query(`UPDATE streak_logs SET status = 'failed', end_date = $2 WHERE streak_id = $1`, [running, START + 3 * day]);
-  const after = (await sync({ restore: { streak: true } }, mine.phoneToken)).json().down.restore.streak;
+  const after = (await snapshot(mine)).streak;
   expect(after.current.streak_id).toBe(running);
   expect(after.current.status).toBe('failed');
   await mine.remove();

@@ -5,7 +5,7 @@ import { countryName } from '../location/countries.js';
 import { ensureMailids } from './mailids.js';
 
 // docs/data/api.md section 7. The user's userinfo row (no geom, no store id; with `mailids`, the support reference) and who they signed in with, built in SQL and returned as JSON text.
-// `lat` and `lon` are the columns. Nobody has a row until the new-user setup has saved one: that is a 404, and the app reads it as "a new user".
+// `lat` and `lon` are the columns. The row is made at sign-in, so a signed-in user has one (a 404 is only a login from before that: the next sign-in makes it); how far the first-run journey got is `account.stage` (`SETUP_DONE` is finished).
 const PROFILE = `
   SELECT json_build_object(
     'profile', json_build_object(
@@ -13,7 +13,7 @@ const PROFILE = `
       'hideprofile', i.hideprofile, 'timezone', i.timezone, 'iso', i.iso, 'city', i.city, 'state', i.state, 'lat', i.lat, 'lon', i.lon,
       'profilepic', i.profilepic, 'profilebg', i.profilebg, 'dateregistered', i.dateregistered, 'last_access_date', i.last_access_date,
       'geo_source', i.geo_source, 'mailids', i.mailids),
-    'account', json_build_object('email', l.email, 'loginused', l.loginused))::text AS body
+    'account', json_build_object('email', l.email, 'loginused', l.loginused, 'stage', l.stage))::text AS body
   FROM userinfo i JOIN userlogin l ON l.userid = i.userid
   WHERE i.userid = $1`;
 

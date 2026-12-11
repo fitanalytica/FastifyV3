@@ -22,19 +22,38 @@ export function checkPost(body: PutPostBody): void {
   if (!text && !(body.media && body.media > 0)) throw errors.BadRequest('A post needs photos or videos, a title or a description', ErrorCode.BAD_POST);
 }
 
+/** One statement for the whole list: the posts are made or their words changed (a post that was deleted keeps its marker and is not brought back; another user's id changes nothing and gets no row). */
 const UPSERT = `
-  INSERT INTO posts (postid, userid, posted_at, content) VALUES ($1, $2, $3, $4::jsonb)
+  INSERT INTO posts (postid, userid, posted_at, content)
+  SELECT t.postid, $2::uuid, t.posted_at, t.content::jsonb FROM unnest($1::uuid[], $3::int[], $4::text[]) AS t(postid, posted_at, content)
   ON CONFLICT (postid) DO UPDATE SET content = CASE WHEN posts.tosend > 0 THEN EXCLUDED.content ELSE posts.content END
    WHERE posts.userid = $2
-  RETURNING tosend, media_v2, (xmax = 0) AS inserted`;
+  RETURNING postid, tosend, media_v2, (xmax = 0) AS inserted`;
 
 export type PutPostResult = { status: 'created' | 'exists' | 'deleted'; media_v2: unknown[] };
 
-/** Makes the post or changes what it says (its time and its media are not changed here). A deleted post answers `deleted`; an id that is another user's is 404. */
-export async function putPost(app: FastifyInstance, userid: string, postid: string, body: PutPostBody): Promise<PutPostResult> {
-  checkPost(body);
-  const r = await app.pg.writer.query(UPSERT, [postid, userid, body.posted_at, JSON.stringify(body.content)]);
-  const row = r.rows[0] as { tosend: number; media_v2: unknown[]; inserted: boolean } | undefined;
-  if (!row) throw errors.NotFound('No such post', ErrorCode.NOT_FOUND);
-  return { status: row.tosend === 0 ? 'deleted' : row.inserted ? 'created' : 'exists', media_v2: row.media_v2 };
+/**
+ * Makes the posts or changes what they say (their time and their media are not changed here), **in one statement** whatever the number. Each post is answered alone: the result, or the error that refused it (`BAD_POST` for one that
+ * has nothing to show, 404 for an id that is another user's). A post that was deleted answers `deleted`. The same id twice in one list is made once (the last says what it says).
+ */
+export async function putPosts(app: FastifyInstance, userid: string, items: { postid: string; body: PutPostBody }[]): Promise<Map<string, PutPostResult | Error>> {
+  const out = new Map<string, PutPostResult | Error>();
+  const valid = new Map<string, PutPostBody>();
+  for (const { postid, body } of items) {
+    try {
+      checkPost(body);
+      valid.set(postid, body);
+    } catch (e) {
+      out.set(postid, e as Error);
+    }
+  }
+  if (valid.size === 0) return out;
+  const ids = [...valid.keys()];
+  const r = await app.pg.writer.query(UPSERT, [ids, userid, ids.map((id) => (valid.get(id) as PutPostBody).posted_at), ids.map((id) => JSON.stringify((valid.get(id) as PutPostBody).content))]);
+  const rows = new Map<string, { tosend: number; media_v2: unknown[]; inserted: boolean }>(r.rows.map((x) => [x.postid as string, x]));
+  for (const id of ids) {
+    const row = rows.get(id);
+    out.set(id, row ? { status: row.tosend === 0 ? 'deleted' : row.inserted ? 'created' : 'exists', media_v2: row.media_v2 } : errors.NotFound('No such post', ErrorCode.NOT_FOUND));
+  }
+  return out;
 }

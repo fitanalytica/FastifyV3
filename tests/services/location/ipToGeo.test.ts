@@ -51,3 +51,8 @@ test('a private address is never looked up, and an IPv4-mapped one is looked up 
 
 beforeEach(() => vi.stubEnv('GEOIP_DB_PATH', ''));
 afterEach(() => vi.unstubAllEnvs());
+
+test('coordinates are cut to 5 decimals (rounded), so a place never keeps more than about a metre', () => {
+  expect(placeFrom({ country: { iso_code: 'IN' }, location: { latitude: 18.5204303, longitude: '73.8567437' } })).toMatchObject({ lat: 18.52043, lon: 73.85674 });
+  expect(placeFrom({ country: { iso_code: 'IN' }, location: { latitude: -33.868819, longitude: 151.209296 } })).toMatchObject({ lat: -33.86882, lon: 151.2093 });
+});

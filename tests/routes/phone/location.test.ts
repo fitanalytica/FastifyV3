@@ -5,7 +5,7 @@ import { phoneLocation } from '../../helpers/viaSync.js';
 
 let app: TestApp;
 let me: Account, nobody: Account, bystander: Account;
-const PLACE = { lat: 55.629131, lon: 12.482441, city: 'Copenhagen', state: 'Capital Region', iso: 'DK' };
+const PLACE = { lat: 55.62913, lon: 12.48244, city: 'Copenhagen', state: 'Capital Region', iso: 'DK' };
 
 beforeAll(async () => {
   app = await build(); me = await createAccount(app); nobody = await createAccount(app); bystander = await createAccount(app);
@@ -31,10 +31,20 @@ test('saves the place: the columns, the exact point in geom (longitude first), t
   expect(res.json()).toEqual({ ...PLACE, country: 'Denmark' });
   const r = await row(me.userid);
   expect(r).toMatchObject({ city: 'Copenhagen', state: 'Capital Region', iso: 'DK', geo_source: 2 });
-  expect(r.lat).toBeCloseTo(55.629131, 4);               // REAL: about 7 digits
-  expect(r.lon).toBeCloseTo(12.482441, 4);
-  expect(r.gy).toBeCloseTo(55.629131, 9);                 // geom keeps the exact doubles
-  expect(r.gx).toBeCloseTo(12.482441, 9);
+  expect(r.lat).toBeCloseTo(55.62913, 5);
+  expect(r.lon).toBeCloseTo(12.48244, 5);
+  expect(r.gy).toBeCloseTo(55.62913, 9);                  // geom holds the same 5 decimals, as doubles
+  expect(r.gx).toBeCloseTo(12.48244, 9);
+});
+
+test('more than 5 decimals is rounded to 5 in the columns, in geom and in the reply (about a metre is all a user\'s place needs)', async () => {
+  const res = await put(me.phoneToken, { ...PLACE, lat: 55.6291349, lon: 12.4824451 });
+  expect(res.json()).toMatchObject({ lat: 55.62913, lon: 12.48245 });
+  const r = await row(me.userid);
+  expect(r.lat).toBeCloseTo(55.62913, 5);
+  expect(r.lon).toBeCloseTo(12.48245, 5);
+  expect(r.gy).toBeCloseTo(55.62913, 9);
+  expect(r.gx).toBeCloseTo(12.48245, 9);
 });
 
 test('it replaces the place that was there (a row that was by IP becomes GPS), and a later move replaces it again', async () => {

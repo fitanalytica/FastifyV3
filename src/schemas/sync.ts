@@ -1,17 +1,18 @@
 import { Type } from '@sinclair/typebox';
 import { DeviceInfoSchema } from './auth.js';
+import { CommitBodySchema } from './activities.js';
+import { PutPostBodySchema } from './posts.js';
 import { LocationBodySchema, ProfileBodySchema } from './profile.js';
 import { StateQuerySchema } from './store.js';
 import { WalkHistoryBodySchema, WalkTodayBodySchema } from './walk.js';
 
 /**
  * POST /phone/v3/sync (docs/data/sync.md): the envelope only. The sections of `up` are checked **one by one inside the call** (so a bad section fails alone, in `results`, and does not refuse the others),
- * which is why `up` is a free map here. `have` (the versions the phone holds) and `restore` are accepted now and used when the sections that read are built.
+ * which is why `up` is a free map here. `have` (the versions the phone holds) is accepted now and used when the sections that read are built. **The sync call is for changes only**: what a new phone takes is `GET /restore` (docs/data/api.md section 16b).
  */
 export const SyncBodySchema = Type.Object({
   up: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   have: Type.Optional(Type.Record(Type.String(), Type.String())),
-  restore: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 
 /**
@@ -20,6 +21,32 @@ export const SyncBodySchema = Type.Object({
  */
 export const ActivitiesUpSchema = Type.Object(
   { send: Type.Optional(Type.Array(Type.Unknown(), { minItems: 1, maxItems: 20 })), delete: Type.Optional(Type.Array(Type.String({ pattern: '^[0-9a-fA-F-]{36}$' }), { minItems: 1, maxItems: 20 })) },
+  { additionalProperties: false },
+);
+
+const PostId = Type.String({ pattern: '^[0-9a-fA-F-]{36}$' });
+
+/**
+ * The `posts` section of `up` (docs/data/sync.md, api.md section 12): `put` the posts made or changed on the phone (each with the id the phone gave it, and the body of the old `PUT /posts/:postid`; 1 to 20) and `delete` the
+ * ids of posts the user deleted (up to 20). Deletes are applied first, as the phone's loop always did. Each item is answered alone.
+ */
+export const PostsUpSchema = Type.Object(
+  {
+    put: Type.Optional(Type.Array(Type.Composite([Type.Object({ postid: PostId }), PutPostBodySchema]), { minItems: 1, maxItems: 20 })),
+    delete: Type.Optional(Type.Array(PostId, { minItems: 1, maxItems: 20 })),
+  },
+  { additionalProperties: false },
+);
+
+/**
+ * The `media` section of `up` (docs/data/sync.md, api.md section 6): `commit` the files the phone has uploaded to S3 (each with the id of its activity or post and the body of the old `POST /media/:activityid/commit`; 1 to 20) and `remove` files
+ * (`{ activityid, value }`, up to 20). Removals are applied first, as the phone's loop always did. The presign stays its own call (the phone needs the address at once), and the bytes go to S3.
+ */
+export const MediaUpSchema = Type.Object(
+  {
+    commit: Type.Optional(Type.Array(Type.Composite([Type.Object({ activityid: PostId }), CommitBodySchema]), { minItems: 1, maxItems: 20 })),
+    remove: Type.Optional(Type.Array(Type.Object({ activityid: PostId, value: Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$' }) }, { additionalProperties: false }), { minItems: 1, maxItems: 20 })),
+  },
   { additionalProperties: false },
 );
 
@@ -34,32 +61,31 @@ export const InboxUpSchema = Type.Object({ ack: Type.Optional(Type.Array(Activit
 /** The `state` section of `up` is a read: the versions of the catalogue and of the ad rules the phone holds, and its platform; each comes back whole in `down.state` only when it changed (docs/data/api.md section 15). */
 export const StateUpSchema = StateQuerySchema;
 
-/** The `profile` section of `up`: `put` the fields that changed (docs/data/api.md section 7), `visibility` (`hidden` true is private) and `location` (a fix from the phone's GPS). */
+/** The `profile` section of `up`: `put` the fields that changed (docs/data/api.md section 7), `visibility` (`hidden` true is private) and `location` (a fix from the phone's GPS) and `setupDone` (the journey is finished). */
 export const ProfileUpSchema = Type.Object(
-  { put: Type.Optional(ProfileBodySchema), visibility: Type.Optional(Type.Object({ hidden: Type.Boolean() }, { additionalProperties: false })), location: Type.Optional(LocationBodySchema) },
+  {
+    put: Type.Optional(ProfileBodySchema),
+    visibility: Type.Optional(Type.Object({ hidden: Type.Boolean() }, { additionalProperties: false })),
+    location: Type.Optional(LocationBodySchema),
+    /** The user finished the first-run journey (the success screen): the server sets the stage if the profile is complete (docs/data/api.md section 7). */
+    setupDone: Type.Optional(Type.Literal(true)),
+  },
   { additionalProperties: false, minProperties: 1 },
 );
 
-/** The `device` section of `up`: what changed about this phone (docs/data/api.md section 1d). */
-export const DeviceUpSchema = DeviceInfoSchema;
+const ProfileImageOp = Type.Union([
+  Type.Object({ commit: Type.String({ pattern: '^[0-9a-fA-F-]{36}\\.(webp|jpg)$' }) }, { additionalProperties: false }),
+  Type.Object({ reset: Type.Literal(true) }, { additionalProperties: false }),
+]);
 
 /**
- * `restore` of the sync call (docs/data/sync.md section 5): what a new phone, or a new sign-in, takes from the server. `walk` asks for the step history (the whole `walkdata` row); `activities` for a page of the
- * user's activities in full, newest first, after the cursor `before` (the `next` of the page before), `limit` of them (up to 300; the page is also cut to fit about 1.5 MB). More kinds join here (plan).
+ * The `profileImage` section of `up` (docs/data/sync.md, api.md section 7b): for `pic` (the profile picture) and `bg` (the cover), either `{ commit: <the file name the server gave> }` (the file is already in S3: it becomes the image) or
+ * `{ reset: true }` (back to no image). They are the old `POST /profile/image/commit` and `DELETE /profile/image/:kind`; the presign stays its own call. Needs the profile to exist (`NOT_FOUND` until it does: the phone sends it again).
  */
-export const RestoreUpSchema = Type.Object(
-  {
-    walk: Type.Optional(Type.Boolean()),
-    /** The streak to carry on, the ones before it and the protection days earned and not spent (docs/data/sync.md section 5). */
-    streak: Type.Optional(Type.Boolean()),
-    /** The running plan to carry on (the active one, else the latest that ended) with its decided weeks (docs/data/sync.md section 4h). */
-    plan: Type.Optional(Type.Boolean()),
-    activities: Type.Optional(
-      Type.Object({ before: Type.Optional(Type.String({ pattern: '^[0-9]{1,10}\\.[0-9a-fA-F-]{36}$' })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 300 })) }, { additionalProperties: false }),
-    ),
-  },
-  { additionalProperties: false },
-);
+export const ProfileImageUpSchema = Type.Object({ pic: Type.Optional(ProfileImageOp), bg: Type.Optional(ProfileImageOp) }, { additionalProperties: false, minProperties: 1 });
+
+/** The `device` section of `up`: what changed about this phone (docs/data/api.md section 1d). */
+export const DeviceUpSchema = DeviceInfoSchema;
 
 /**
  * The `distanceRank` section of `up` (docs/data/sync.md section 4i): a read for Activity stats' Ranking card. `keys` is the label of the first day of the user's current week, month and year (the local date as UTC midnight, seconds):

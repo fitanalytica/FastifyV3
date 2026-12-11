@@ -4,6 +4,8 @@ import { env } from '../../config/env.js';
 import { errors } from '../../errors/AppError.js';
 import { ErrorCode } from '../../errors/codes.js';
 import type { DevLoginBody, DevLoginResponse } from '../../types/index.js';
+import { ensureUserinfo } from '../profile/ensureUserinfo.js';
+import { STAGE_LOGGED_IN } from '../profile/stages.js';
 import { registerDownload } from './downloads.js';
 import { loginDevice } from './loginDevice.js';
 
@@ -24,8 +26,8 @@ async function devUserFor(app: FastifyInstance, body: Pick<DevLoginBody, 'provid
     if (r.rowCount) return { userid: r.rows[0].userid, applegoogleid: r.rows[0].applegoogleid };
   }
   const u = await w.query(
-    `INSERT INTO userlogin (userid, stage, applegoogleid) VALUES ($1, 0, $2)
-     ON CONFLICT (applegoogleid) DO UPDATE SET stage = userlogin.stage RETURNING userid`, [randomUUID(), DEV_APPLEGOOGLEID]);
+    `INSERT INTO userlogin (userid, stage, applegoogleid) VALUES ($1, $3, $2)
+     ON CONFLICT (applegoogleid) DO UPDATE SET stage = userlogin.stage RETURNING userid`, [randomUUID(), DEV_APPLEGOOGLEID, STAGE_LOGGED_IN]);
   return { userid: u.rows[0].userid, applegoogleid: DEV_APPLEGOOGLEID };
 }
 
@@ -36,6 +38,7 @@ export async function devLogin(app: FastifyInstance, b: DevLoginBody, ip?: strin
   const downloadid = b.downloadid ?? randomUUID();
   const { userid, applegoogleid } = await devUserFor(app, b);
   await registerDownload(app, { downloadid, userid, deviceid: b.deviceid, platform: b.platform, watch: b.watch, info: b.deviceInfo, ip });
+  await ensureUserinfo(app, userid, { ip, timezone: b.deviceInfo?.timezone });
   const tokens = await loginDevice(app, { deviceid: b.deviceid, userid, downloadid, applegoogleid, device: b.device ?? 'dev' });
   return { ...tokens, userid, downloadid };
 }

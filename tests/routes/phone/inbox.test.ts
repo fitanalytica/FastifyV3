@@ -27,8 +27,8 @@ test('the inbox holds what the watch uploaded, oldest first, in the form it was 
 
   const first = activities[0];
   expect(first).toMatchObject({ downloadid: me.watchDownloadid, iswatch: true, description: 'morning run', city: 'Bengaluru', stepcount: 8123, distance: 9210 });
-  expect(first.lat).toBe(12.971599); expect(first.lon).toBe(77.594566);                 // the exact start point, from geom (not REAL)
-  expect(activities[1].lat).toBe(-33.868819); expect(activities[1].lon).toBe(151.209296);
+  expect(first.lat).toBe(12.9716); expect(first.lon).toBe(77.59457);                      // the start point to 5 decimals, from geom (not REAL)
+  expect(activities[1].lat).toBe(-33.86882); expect(activities[1].lon).toBe(151.2093);   // 5 decimals
   expect(first.activitylat).toEqual([0, 12, 15]);                                         // the compact arrays, as stored
   expect(first.activitytimenow).toEqual([1731480000, 1, 2]);
   expect(first.activitydetail_v2).toEqual({ enc: 1, tz: 19800, breaks: [] });

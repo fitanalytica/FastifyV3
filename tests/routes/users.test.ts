@@ -2,7 +2,7 @@ import { test, expect, beforeAll, afterAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { build, createAccount, type Account, type TestApp } from '../helpers/app.js';
 import { PHONE_BATCH, activity, bearer } from '../helpers/fixtures.js';
-import { phoneBatch, phoneDelete } from '../helpers/viaSync.js';
+import { phoneBatch, phoneDelete, phonePostDelete, phonePostPut } from '../helpers/viaSync.js';
 
 // Someone's profile and their own feed (docs/data/api.md section 14).
 let app: TestApp;
@@ -19,7 +19,7 @@ const send = (acc: Account, items: ReturnType<typeof activity>[]) =>
 const get = (url: string, token = viewer.phoneToken) => app.inject({ url, headers: bearer(token) });
 const profile = (id: string, token = viewer.phoneToken) => get(`/phone/v3/users/${id}`, token);
 const feed = async (id: string, qs = '', token = viewer.phoneToken) => (await get(`/phone/v3/users/${id}/feed${qs}`, token)).json() as { posts: { kind: string; author: { userid: string }; activity?: { activityid: string }; post?: { postid: string } }[]; next: string | null };
-const putPost = (id: string, body: object) => app.inject({ method: 'PUT', url: `/phone/v3/posts/${id}`, headers: bearer(a.phoneToken), payload: body as object });
+const putPost = (id: string, body: object) => phonePostPut(app, a.phoneToken, id, body);
 
 let first: ReturnType<typeof activity>, second: ReturnType<typeof activity>, third: ReturnType<typeof activity>, postid: string;
 
@@ -97,7 +97,7 @@ test('kind and media narrow it; a cursor pages it', async () => {
 
 test('a deleted activity and a deleted post are not listed or counted', async () => {
   await phoneDelete(app, a.phoneToken, third.activityid);
-  await app.inject({ method: 'DELETE', url: `/phone/v3/posts/${postid}`, headers: bearer(a.phoneToken) });
+  await phonePostDelete(app, a.phoneToken, postid);
   expect((await feed(a.userid)).posts.map((p) => p.kind)).toEqual(['activity', 'activity']);
   expect((await profile(a.userid)).json().counts.activities).toBe(2);
 });

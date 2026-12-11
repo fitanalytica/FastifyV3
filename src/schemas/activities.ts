@@ -16,6 +16,17 @@ export const RestoreQuerySchema = Type.Object({
   before: Type.Optional(Cursor),
 });
 
+/** GET /phone/v3/restore: `parts` asks for some of the snapshot only, a comma-separated list of `profile`, `walk`, `streak`, `plan`, `devices`, `subscription` (none: all). */
+export const RestoreSnapshotQuerySchema = Type.Object({
+  parts: Type.Optional(Type.String({ pattern: '^(profile|walk|streak|plan|devices|subscription)(,(profile|walk|streak|plan|devices|subscription))*$' })),
+});
+
+/** GET /phone/v3/restore/activities: a page of the user's activities in full, newest first. `before` is the `next` of the page before (`<startdate>.<activityid>`); `limit` up to 300 (the page is also cut to fit about 1.5 MB). */
+export const RestoreActivitiesQuerySchema = Type.Object({
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 300, default: 200 })),
+  before: Type.Optional(Cursor),
+});
+
 /** GET /wearable/v3/activities: the watch's own 50 most recent, once (watch.md section 4). No paging, and no way to ask for anything else. */
 export const WearableRestoreQuerySchema = Type.Object({
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, default: 50 })),

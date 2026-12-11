@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { ProfileBody } from '../../types/index.js';
-import { ipToGeo } from '../location/ipToGeo.js';
 import { generateMailids } from './mailids.js';
+import { startPlace } from './ensureUserinfo.js';
 
-// docs/data/api.md section 7. The fields the user edits in Edit profile (and the new-user setup), any of them: the profile row is made on the first call, and
+// docs/data/api.md section 7. The fields the user edits in Edit profile (and the new-user setup), any of them. **The row is made at sign-in now (`ensureUserinfo`)**, so this is an update; a call that finds no row (a login from before this) still makes it, as it always did, and
 // every later call changes only the fields it carries (the last write wins). The new row also gets its `mailids` (the support reference, made once and never changed: `ON CONFLICT` leaves it alone)
 // and its `store_id`, the account token the app puts on its purchases
 // (docs/data/api.md section 15); a row that has none is given one when the phone asks for its state. The column names below are the only ones that can reach the SQL; the values
@@ -15,25 +15,6 @@ type Field = (typeof FIELDS)[number];
 const CAST: Partial<Record<Field, string>> = { gender: '::gender_enum' };
 
 export type SavedProfile = Pick<ProfileBody, Field> & { mailids: string | null };
-
-interface StartPlace {
-  iso: string;
-  city: string | null;
-  state: string | null;
-  lat: number | null;
-  lon: number | null;
-}
-
-/** Where a new user starts: the place of this request's IP address, else of their latest phone install. `null` when neither is known. */
-async function startPlace(app: FastifyInstance, userid: string, ip: string | undefined): Promise<StartPlace | null> {
-  const found = ip ? await ipToGeo(ip) : null;
-  if (found) return found;
-  const d = await app.pg.writer.query(
-    `SELECT iso, city, state FROM downloads WHERE userid = $1 AND device_type = 'phone' AND iso IS NOT NULL ORDER BY ddate DESC LIMIT 1`,
-    [userid],
-  );
-  return d.rows[0] ? { iso: d.rows[0].iso, city: d.rows[0].city, state: d.rows[0].state, lat: null, lon: null } : null;
-}
 
 /** Saves the fields and answers them as saved. A text is trimmed, and an empty one is cleared. `ip` is the request's address: a new profile starts with its place. */
 export async function putProfile(app: FastifyInstance, userid: string, body: ProfileBody, ip?: string): Promise<SavedProfile> {

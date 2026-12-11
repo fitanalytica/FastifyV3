@@ -68,7 +68,7 @@ test('full pages: newest first, every activity once, total on the first page onl
   expect(pages[2].next).toBeNull();
   const first = pages[0].activities[0] as Record<string, unknown>;
   expect(first.activitylat).toEqual([0, 12, 15]);             // full: the track is there
-  expect(first.lat).toBe(12.971599);                          // the exact start point
+  expect(first.lat).toBe(12.9716);                              // the start point, to 5 decimals
   expect(first).not.toHaveProperty('userid');
 });
 
@@ -111,7 +111,7 @@ test('start point: a NEW row gets the exact doubles from geom, an OLD row gets t
   }
   // a new-format row (activitydetail_v2 present) still gets the exact start point from geom, 6 decimals that a REAL column could not hold
   const fresh = rows.find((x) => x.activityid === ids[0])!;
-  expect([fresh.lat, fresh.lon]).toEqual([12.971599, 77.594566]);
+  expect([fresh.lat, fresh.lon]).toEqual([12.9716, 77.59457]);
 });
 test('the watch gets only its own activities, whatever it asks for, and never more than 50', async () => {
   const w = [activity(me.watchDownloadid, { iswatch: true, startdate: base + 10, enddate: base + 20 }), activity(me.watchDownloadid, { iswatch: true, startdate: base + 30, enddate: base + 40 })];
@@ -149,7 +149,7 @@ test('only the user\'s own, and the right kind of token', async () => {
 });
 
 test('replies are gzip when the app asks, and decode to the same JSON', async () => {
-  const call = (headers: Record<string, string>) => app.inject({ method: 'POST', url: '/phone/v3/sync', headers: { ...bearer(me.phoneToken), ...headers }, payload: { restore: { activities: { limit: 7 } } } });
+  const call = (headers: Record<string, string>) => app.inject({ method: 'GET', url: '/phone/v3/restore/activities?limit=7', headers: { ...bearer(me.phoneToken), ...headers } });
   const gz = await call({ 'accept-encoding': 'gzip' });
   expect(gz.headers['content-encoding']).toBe('gzip');
   const plain = await call({});

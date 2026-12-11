@@ -6,7 +6,7 @@ import { bearer } from './fixtures.js';
 export interface Resp { statusCode: number; json(): any; body: string; headers: Record<string, unknown> }
 export interface Opts { ip?: string; headers?: Record<string, string> }
 
-const STATUS: Record<string, number> = { BAD_REQUEST: 400, BAD_BATCH: 400, NOT_FOUND: 404, UNKNOWN_SECTION: 400 };
+const STATUS: Record<string, number> = { BAD_REQUEST: 400, BAD_BATCH: 400, BAD_POST: 400, BAD_MEDIA: 400, MEDIA_LIMIT: 409, NOT_FOUND: 404, UNKNOWN_SECTION: 400 };
 const resp = (statusCode: number, body: unknown): Resp => ({ statusCode, json: () => body, body: statusCode === 204 ? '' : JSON.stringify(body), headers: {} });
 const failed = (code: string): Resp => resp(STATUS[code] ?? 500, { code, statusCode: STATUS[code] ?? 500 });
 
@@ -45,6 +45,54 @@ export async function phoneDelete(app: TestApp, token: string | null | undefined
   if ('res' in got) return got.res;
   const v = got.r.delete?.[id];
   return v === 'ok' ? resp(204, '') : v ? failed(v) : failed(got.r.code ?? 'UNHANDLED');
+}
+
+/** The old `PUT /posts/:postid`: `{ status, media_v2 }`, or the refusal (400 `BAD_POST` / `BAD_REQUEST`, 404 for another user's post). */
+export async function phonePostPut(app: TestApp, token: string | null | undefined, postid: string, body: unknown, o?: Opts): Promise<Resp> {
+  const got = await section(app, token, 'posts', { put: [{ postid, ...(body as object) }] }, o);
+  if ('res' in got) return got.res;
+  const v = got.r.put?.[postid];
+  return v && typeof v === 'object' ? resp(200, v) : failed(typeof v === 'string' ? v : got.r.code);
+}
+
+/** The old `DELETE /posts/:postid`: 204, or 404 for an id the server does not have (or that is another user's), or 400 for an id that is not one. */
+export async function phonePostDelete(app: TestApp, token: string | null | undefined, postid: string, o?: Opts): Promise<Resp> {
+  const got = await section(app, token, 'posts', { delete: [postid] }, o);
+  if ('res' in got) return got.res;
+  const v = got.r.delete?.[postid];
+  return v === 'ok' ? resp(204, '') : v ? failed(v) : failed(got.r.code ?? 'UNHANDLED');
+}
+
+/** The old `POST /media/:activityid/commit`: `{ media_v2 }` (the whole list), or the refusal (400 `BAD_MEDIA` / `BAD_REQUEST`, 404, 409 `MEDIA_LIMIT`). */
+export async function phoneMediaCommit(app: TestApp, token: string | null | undefined, activityid: string, body: unknown, o?: Opts): Promise<Resp> {
+  const got = await section(app, token, 'media', { commit: [{ activityid, ...(body as object) }] }, o);
+  if ('res' in got) return got.res;
+  const v = got.r.commit?.[`${activityid}/${(body as { value?: string }).value}`];
+  return v && typeof v === 'object' ? resp(200, v) : failed(typeof v === 'string' ? v : got.r.code);
+}
+
+/** The old `DELETE /media/:activityid/:value`: 204, or 404 for an activity that is not the user's, or 400 for a section the server refuses. */
+export async function phoneMediaRemove(app: TestApp, token: string | null | undefined, activityid: string, value: string, o?: Opts): Promise<Resp> {
+  const got = await section(app, token, 'media', { remove: [{ activityid, value }] }, o);
+  if ('res' in got) return got.res;
+  const v = got.r.remove?.[`${activityid}/${value}`];
+  return v === 'ok' ? resp(204, '') : v ? failed(v) : failed(got.r.code ?? 'UNHANDLED');
+}
+
+/** The old `POST /profile/image/commit`: `{ value }`, or the refusal (400 `BAD_MEDIA` / `BAD_REQUEST`, 404 until the profile exists). */
+export async function phoneProfileImageCommit(app: TestApp, token: string | null | undefined, body: { kind: string; value: string }, o?: Opts): Promise<Resp> {
+  const got = await section(app, token, 'profileImage', { [body.kind]: { commit: body.value } }, o);
+  if ('res' in got) return got.res;
+  const v = got.r[body.kind];
+  return v && typeof v === 'object' ? resp(200, v) : failed(typeof v === 'string' ? v : got.r.code);
+}
+
+/** The old `DELETE /profile/image/:kind`: 204, or 404 until the profile exists, or 400 for a kind that is not one. */
+export async function phoneProfileImageReset(app: TestApp, token: string | null | undefined, kind: string, o?: Opts): Promise<Resp> {
+  const got = await section(app, token, 'profileImage', { [kind]: { reset: true } }, o);
+  if ('res' in got) return got.res;
+  const v = got.r[kind];
+  return v && typeof v === 'object' ? resp(204, '') : failed(typeof v === 'string' ? v : got.r.code);
 }
 
 /** The old `GET /activities/inbox`: `{ activities }` (up to 20, oldest first). */
@@ -89,12 +137,11 @@ export async function phoneState(app: TestApp, token: string | null | undefined,
   return got.r.ok ? resp(200, got.down.state) : failed(got.r.code);
 }
 
-/** The old `GET /activities?limit=&before=` of the phone: a restore page `{ activities, next, total }`, as the restore part of the sync call gives it. */
+/** The old `GET /activities?limit=&before=` of the phone: a restore page `{ activities, next, total }`, from `GET /restore/activities`. */
 export async function phoneRestore(app: TestApp, token: string | null | undefined, query: { limit?: number; before?: string } = {}, o?: Opts): Promise<Resp> {
-  const res = await app.inject({ method: 'POST', url: '/phone/v3/sync', remoteAddress: o?.ip, headers: { ...(token ? bearer(token) : {}), ...(o?.headers ?? {}) }, payload: { restore: { activities: query } } as object });
-  if (res.statusCode !== 200) return res as unknown as Resp;
-  const body = res.json();
-  return body.results.restore.ok ? resp(200, body.down.restore.activities) : failed(body.results.restore.code);
+  const qs = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString();
+  const res = await app.inject({ method: 'GET', url: `/phone/v3/restore/activities${qs ? `?${qs}` : ''}`, remoteAddress: o?.ip, headers: { ...(token ? bearer(token) : {}), ...(o?.headers ?? {}) } });
+  return res as unknown as Resp;
 }
 
 /** A phone-route call with nothing to send: 200 for a token the phone route accepts, else the refusal (the stand-in for the old `GET /me` as a check of a token). */

@@ -2,6 +2,7 @@ import net from 'node:net';
 import { WebServiceClient } from '@maxmind/geoip2-node';
 import maxmind, { type Reader } from 'maxmind';
 import { env } from '../../config/env.js';
+import { roundCoord } from './coords.js';
 import { isCountryCode } from './countries.js';
 
 // docs/data/server.md section 7: the place of an IP address, for a user whose location is off. The local MaxMind database (GeoLite2-City, an .mmdb file read into memory once: no disk read
@@ -43,7 +44,7 @@ export function placeFrom(geo: CityLike | null | undefined): IpPlace | null {
   const lat = number(geo?.location?.latitude);
   const lon = number(geo?.location?.longitude);
   const both = lat !== null && lon !== null && !(lat === 0 && lon === 0);
-  return { iso, city: text(geo?.city?.names?.en), state: text(geo?.subdivisions?.[0]?.names?.en), lat: both ? lat : null, lon: both ? lon : null };
+  return { iso, city: text(geo?.city?.names?.en), state: text(geo?.subdivisions?.[0]?.names?.en), lat: both ? roundCoord(lat) : null, lon: both ? roundCoord(lon) : null };
 }
 
 /** An address worth looking up: a public one. A private, loopback or link-local address has no place (and a web call would only be wasted). */

@@ -2,6 +2,7 @@ import { test, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { build, createAccount, type Account, type TestApp } from '../helpers/app.js';
 import { bearer } from '../helpers/fixtures.js';
+import { phoneProfileImageCommit, phoneProfileImageReset, sync } from '../helpers/viaSync.js';
 
 // S3 is a fake here (an in-memory bucket, keyed by bucket and key). The signing is real and offline.
 const fake = vi.hoisted(() => ({ files: new Map<string, { size: number; contentType: string }>(), failDelete: false, deleted: [] as string[] }));
@@ -34,7 +35,8 @@ beforeEach(async () => {
 const call = (method: 'POST' | 'DELETE' | 'GET', url: string, token = me.phoneToken, payload?: object) =>
   app.inject({ method, url: `/phone/v3${url}`, headers: bearer(token), ...(payload ? { payload } : {}) });
 const presign = (body: object, token = me.phoneToken) => call('POST', '/profile/image/presign', token, body);
-const commit = (body: object, token = me.phoneToken) => call('POST', '/profile/image/commit', token, body);
+const commit = (body: { kind: string; value: string }, token = me.phoneToken) => phoneProfileImageCommit(app, token, body);
+const reset = (kind: string, token = me.phoneToken) => phoneProfileImageReset(app, token, kind);
 const column = async (c: 'profilepic' | 'profilebg', acc = me) => (await app.pg.writer.query(`SELECT ${c} AS v FROM userinfo WHERE userid = $1`, [acc.userid])).rows[0].v as string | null;
 const upload = (value: string, size = 1000, contentType = 'image/webp') => fake.files.set(`profile/${value}`, { size, contentType });
 const name = (ext = 'webp') => `${randomUUID()}.${ext}`;
@@ -132,7 +134,7 @@ test('commit: when S3 is down the new picture is still set (the old file is an o
 test('reset: back to no picture, the file is deleted; the cover is untouched', async () => {
   const [pic, bg] = [name(), name()]; upload(pic); upload(bg);
   await commit({ kind: 'pic', value: pic }); await commit({ kind: 'bg', value: bg });
-  expect((await call('DELETE', '/profile/image/pic')).statusCode).toBe(204);
+  expect((await reset('pic')).statusCode).toBe(204);
   expect(await column('profilepic')).toBeNull();
   expect(fake.files.has(`profile/${pic}`)).toBe(false);
   expect(await column('profilebg')).toBe(bg);
@@ -140,10 +142,10 @@ test('reset: back to no picture, the file is deleted; the cover is untouched', a
 });
 
 test('reset: a repeat, or with none set, is still 204; with no profile it is 404', async () => {
-  expect((await call('DELETE', '/profile/image/bg')).statusCode).toBe(204);
-  expect((await call('DELETE', '/profile/image/bg')).statusCode).toBe(204);
-  expect((await call('DELETE', '/profile/image/bg', noProfile.phoneToken)).statusCode).toBe(404);
-  expect((await call('DELETE', '/profile/image/avatar')).statusCode).toBe(400);
+  expect((await reset('bg')).statusCode).toBe(204);
+  expect((await reset('bg')).statusCode).toBe(204);
+  expect((await reset('bg', noProfile.phoneToken)).statusCode).toBe(404);
+  expect((await reset('avatar')).statusCode).toBe(400);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------- reading
@@ -196,7 +198,36 @@ test('a picture that is a provider\'s https address (the old app) is replaced, a
   expect(fake.deleted).toEqual([]);
   // and resetting one that is still a link
   await app.pg.writer.query('UPDATE userinfo SET profilepic = $2 WHERE userid = $1', [me.userid, link]);
-  expect((await call('DELETE', '/profile/image/pic')).statusCode).toBe(204);
+  expect((await reset('pic')).statusCode).toBe(204);
   expect(await column('profilepic')).toBeNull();
   expect(fake.deleted).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------- the section itself
+
+test('the profileImage section: the picture and the cover in one call, each answered alone (a commit and a reset together; a refused one does not stop the other)', async () => {
+  const pic = name(); upload(pic);
+  await commit({ kind: 'bg', value: (() => { const v = name(); upload(v); return v; })() });
+  const res = await sync(app, me.phoneToken, { profileImage: { pic: { commit: pic }, bg: { reset: true } } });
+  const r = res.json().results.profileImage;
+  expect(r.ok).toBe(true);
+  expect(r.pic).toEqual({ value: pic });
+  expect(r.bg).toEqual({ value: null });
+  expect(await column('profilepic')).toBe(pic);
+  expect(await column('profilebg')).toBeNull();
+  const bad = await sync(app, me.phoneToken, { profileImage: { pic: { commit: name() }, bg: { reset: true } } }); // never uploaded
+  expect(bad.json().results.profileImage).toMatchObject({ ok: true, pic: 'BAD_MEDIA', bg: { value: null } });
+  expect(await column('profilepic')).toBe(pic); // a refused commit changes nothing
+});
+
+test('the profileImage section checks its own shape: nothing, an unknown kind, both ways at once, a bad name', async () => {
+  for (const up of [{}, { avatar: { reset: true } }, { pic: { commit: name(), reset: true } }, { pic: { reset: false } }, { pic: { commit: '../x.webp' } }, { pic: {} }]) {
+    const res = await sync(app, me.phoneToken, { profileImage: up });
+    expect(res.json().results.profileImage, JSON.stringify(up)).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+  }
+});
+
+test('the old profile image commit and reset routes are gone', async () => {
+  expect((await call('POST', '/profile/image/commit', me.phoneToken, { kind: 'pic', value: name() })).statusCode).toBe(404);
+  expect((await call('DELETE', '/profile/image/pic')).statusCode).toBe(404);
 });

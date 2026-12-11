@@ -1,7 +1,4 @@
 import { Type } from '@sinclair/typebox';
-import { Uuid } from './common.js';
-
-export const PostIdParamsSchema = Type.Object({ postid: Uuid });
 
 /** What a post says (docs/data/format.md section 7). Kept as JSON so a field can be added without a migration; the server checks it here and stores it. */
 export const PostContentSchema = Type.Object(

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { countries, isCountryCode } from '../location/countries.js';
 import { ipToGeo } from '../location/ipToGeo.js';
+import { STAGE_INSTALLED } from '../profile/stages.js';
 import { deviceName } from '../device/deviceNames.js';
 import type { DeviceInfo } from '../../types/index.js';
 
@@ -64,8 +65,8 @@ export async function registerDownload(
   const known = await w.query('SELECT iso FROM downloads WHERE downloadid = $1', [d.downloadid]);
   const found = known.rows[0]?.iso ? null : await firstDownloadPlace(d.ip, d.info?.region);
   const r = await w.query(
-    `INSERT INTO downloads (downloadid, userid, deviceid, device_type, platform, device_os, appversion, device_code, device_manufacturer, device_model, timezone, fcm_token, iso, city, state)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+    `INSERT INTO downloads (downloadid, userid, deviceid, device_type, platform, device_os, appversion, device_code, device_manufacturer, device_model, timezone, fcm_token, iso, city, state, stage)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${STAGE_INSTALLED})
      ON CONFLICT (downloadid) DO UPDATE SET userid = COALESCE(EXCLUDED.userid, downloads.userid), deviceid = COALESCE(EXCLUDED.deviceid, downloads.deviceid), last_access_date = ${NOW},
        ${['device_os', 'appversion', 'device_code', 'device_manufacturer', 'device_model', 'timezone', 'fcm_token'].map(KEEP).join(', ')},
        iso = COALESCE(downloads.iso, EXCLUDED.iso), city = COALESCE(downloads.city, EXCLUDED.city), state = COALESCE(downloads.state, EXCLUDED.state)
@@ -91,12 +92,18 @@ export async function updateDevice(app: FastifyInstance, userid: string, downloa
   const row = own.rows[0];
   if (!row || row.device_type === 'watch') return;
   const place = row.iso ? null : await firstDownloadPlace(ip, info.region);
+  // `last_access_date` moves at most once a day (a call that says nothing new writes nothing); a field the phone says differently, and the place of an install that has none, are written at once.
   await w.query(
-    `UPDATE downloads SET last_access_date = ${NOW},
+    `UPDATE downloads SET last_access_date = CASE WHEN last_access_date IS NULL OR last_access_date < ${NOW} - 86400 THEN ${NOW} ELSE last_access_date END,
        device_os = COALESCE($3, device_os), appversion = COALESCE($4, appversion), device_code = COALESCE($5, device_code), device_manufacturer = COALESCE($6, device_manufacturer),
        device_model = COALESCE($7, device_model), timezone = COALESCE($8, timezone), fcm_token = CASE WHEN $13::boolean THEN NULL ELSE COALESCE($9, fcm_token) END,
        iso = COALESCE(iso, $10), city = COALESCE(city, $11), state = COALESCE(state, $12)
-     WHERE downloadid = $1 AND userid = $2`,
+     WHERE downloadid = $1 AND userid = $2
+       AND (last_access_date IS NULL OR last_access_date < ${NOW} - 86400
+            OR (device_os, appversion, device_code, device_manufacturer, device_model, timezone) IS DISTINCT FROM
+               (COALESCE($3, device_os), COALESCE($4, appversion), COALESCE($5, device_code), COALESCE($6, device_manufacturer), COALESCE($7, device_model), COALESCE($8, timezone))
+            OR fcm_token IS DISTINCT FROM (CASE WHEN $13::boolean THEN NULL ELSE COALESCE($9, fcm_token) END)
+            OR (iso IS NULL AND $10::text IS NOT NULL))`,
     [downloadid, userid, ...deviceColumns(info), place?.iso ?? null, place?.city ?? null, place?.state ?? null, info.fcmToken === null],
   );
 }

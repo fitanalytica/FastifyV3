@@ -47,7 +47,7 @@ test('the recent activities, a user can have several, newest first, with the sma
   expect(posts.map((p) => p.activity.activityid)).toEqual([newer.activityid, older.activityid]);
   expect(posts[0].activity.route_preview).toEqual(PREVIEW);
   expect(posts[1].activity.route_preview).toBeNull();
-  expect(posts[0].activity.lat).toBe(12.971599);
+  expect(posts[0].activity.lat).toBe(12.9716);
   expect(posts[0].activity.distance).toBe(9210);
   expect(posts[0].activity).not.toHaveProperty('userid');
   // the big arrays are not sent (the details screen reads the whole activity when it is opened)
@@ -157,7 +157,7 @@ test('one activity in full, for the details screen: the author and the activity 
   expect(body.activity.activitylat).toEqual([0, 12, 15]);   // the track is there, compact
   expect(body.activity.activitytimenow).toEqual([1731480000, 1, 2]);
   expect(body.activity.route_preview).toEqual(PREVIEW);
-  expect(body.activity.lat).toBe(12.971599);
+  expect(body.activity.lat).toBe(12.9716);
   expect(body.activity).not.toHaveProperty('userid');
 });
 

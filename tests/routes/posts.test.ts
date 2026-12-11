@@ -2,7 +2,7 @@ import { test, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { build, createAccount, type Account, type TestApp } from '../helpers/app.js';
 import { PHONE_BATCH, activity, bearer } from '../helpers/fixtures.js';
-import { phoneBatch } from '../helpers/viaSync.js';
+import { phoneBatch, phoneMediaCommit, phoneMediaRemove, phonePostDelete, phonePostPut, sync } from '../helpers/viaSync.js';
 
 // What a user shares from Home (docs/data/api.md section 12): the post, its photos and videos (through the media routes), the user's own list, and the feed.
 // S3 is a fake (an in-memory bucket), as in media-upload.test.ts.
@@ -34,15 +34,15 @@ afterAll(async () => {
 });
 beforeEach(() => fake.files.clear());
 
-const put = (id: string, body: object, token = a.phoneToken) => app.inject({ method: 'PUT', url: `/phone/v3/posts/${id}`, headers: bearer(token), payload: body as object });
-const del = (id: string, token = a.phoneToken) => app.inject({ method: 'DELETE', url: `/phone/v3/posts/${id}`, headers: bearer(token) });
+const put = (id: string, body: object, token = a.phoneToken) => phonePostPut(app, token, id, body);
+const del = (id: string, token = a.phoneToken) => phonePostDelete(app, token, id);
 const own = async (qs = '', token = a.phoneToken) => (await app.inject({ url: `/phone/v3/posts${qs}`, headers: bearer(token) })).json() as { posts: { postid: string; posted_at: number; content: Record<string, unknown>; media_v2: unknown[] }[]; next: string | null };
 const feed = async (token = b.phoneToken) => (await app.inject({ url: '/phone/v3/feed', headers: bearer(token) })).json().posts as { kind: string; author: { userid: string }; post?: { postid: string; content: Record<string, unknown> }; activity?: { activityid: string } }[];
 const row = async (id: string) => (await app.pg.writer.query('SELECT * FROM posts WHERE postid = $1', [id])).rows[0];
 const withText = (extra: object = {}) => ({ v: 1, title: 'Morning', ...extra });
 const upload = (id: string, value: string) => fake.files.set(`${id}/${value}`, { size: 1000, contentType: 'image/webp' });
 const name = () => `${randomUUID()}.webp`;
-const commit = (id: string, value: string, token = a.phoneToken) => app.inject({ method: 'POST', url: `/phone/v3/media/${id}/commit`, headers: bearer(token), payload: { value, type: 'photo', dimension: [800, 600] } });
+const commit = (id: string, value: string, token = a.phoneToken) => phoneMediaCommit(app, token, id, { value, type: 'photo', dimension: [800, 600] });
 
 test('a post with text: made, and a repeat of the same PUT changes nothing but what it says', async () => {
   const id = randomUUID();
@@ -94,7 +94,7 @@ test('another user\'s post id is 404, and nobody signed in is refused', async ()
   expect((await put(id, { posted_at: T, content: withText({ title: 'mine now' }) }, b.phoneToken)).statusCode).toBe(404);
   expect((await row(id)).content.title).toBe('Morning');
   expect((await del(id, b.phoneToken)).statusCode).toBe(404);
-  expect((await app.inject({ method: 'PUT', url: `/phone/v3/posts/${id}`, payload: { posted_at: T, content: withText() } })).json().code).toBe('INVALID_TOKEN_FORMAT');
+  expect((await put(id, { posted_at: T, content: withText() }, '')).json().code).toBe('INVALID_TOKEN_FORMAT');
 });
 
 test('delete: a marker stays (what it said and its media go), the files go, a repeat is fine, a late PUT answers deleted, an unknown id is 404', async () => {
@@ -123,7 +123,7 @@ test('photos and videos go through the media routes with the post id: commit add
   expect(c.statusCode).toBe(200);
   expect(c.json().media_v2).toEqual([{ type: 'photo', value: v, dimension: [800, 600] }]);
   expect((await row(id)).media_v2).toHaveLength(1);
-  const rm = await app.inject({ method: 'DELETE', url: `/phone/v3/media/${id}/${v}`, headers: bearer(a.phoneToken) });
+  const rm = await phoneMediaRemove(app, a.phoneToken, id, v);
   expect(rm.statusCode).toBe(204);
   expect((await row(id)).media_v2).toEqual([]);
   expect(fake.files.has(`${id}/${v}`)).toBe(false);
@@ -236,4 +236,44 @@ test('the feed reads posts with an index (no scan of the table)', async () => {
   } finally {
     client.release();
   }
+});
+
+test('the sections of one call run side by side in two waves: the media of a post made in the same call, sent first, is committed (the post is made in the first wave), and the answer keeps the order the phone sent', async () => {
+  const id = randomUUID();
+  const v = name();
+  upload(id, v);
+  const res = await sync(app, a.phoneToken, {
+    media: { commit: [{ activityid: id, value: v, type: 'photo', dimension: [800, 600] }] },
+    posts: { put: [{ postid: id, posted_at: T, content: withText(), media: 1 }] },
+    device: { appVersion: '1.0.0' },
+  });
+  const body = res.json();
+  expect(Object.keys(body.results)).toEqual(['media', 'posts', 'device']); // the order sent, not the order they ran
+  expect(body.results.posts.put[id].status).toBe('created');
+  expect(body.results.media.commit[`${id}/${v}`].media_v2).toHaveLength(1);
+});
+
+test('the posts of a call are written in one statement: the same id twice is made once (the last words), another user\'s id gets no row, and every delete is answered', async () => {
+  const [dup, mine1, mine2, theirs] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await put(theirs, { posted_at: T, content: withText() }, b.phoneToken);
+  const res = await sync(app, a.phoneToken, {
+    posts: {
+      put: [
+        { postid: dup, posted_at: T, content: withText({ title: 'First' }) },
+        { postid: mine1, posted_at: T, content: withText() },
+        { postid: dup, posted_at: T, content: withText({ title: 'Last' }) },
+        { postid: theirs, posted_at: T, content: withText({ title: 'Not mine' }) },
+      ],
+      delete: [mine2, theirs],
+    },
+  });
+  const r = res.json().results.posts;
+  expect(r.put[dup].status).toBe('created');
+  expect(r.put[mine1].status).toBe('created');
+  expect(r.put[theirs]).toBe('NOT_FOUND');
+  expect((await row(dup)).content.title).toBe('Last');
+  expect((await row(theirs)).content.title).toBe('Morning'); // another user's post is untouched
+  expect(r.delete[mine2]).toBe('NOT_FOUND');                  // never existed
+  expect(r.delete[theirs]).toBe('NOT_FOUND');                 // another user's: the same answer, nothing revealed
+  expect((await row(theirs)).tosend).toBe(1);
 });

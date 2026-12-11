@@ -4,15 +4,9 @@ import { feedActivityV3 } from '../../controller/phone/v3/feedactivity.js';
 import { feedV3 } from '../../controller/phone/v3/feed.js';
 import { devLoginV3 } from '../../controller/phone/v3/devlogin.js';
 import { mediaV3 } from '../../controller/phone/v3/media.js';
-import { profileImageCommitV3 } from '../../controller/phone/v3/profileimagecommit.js';
 import { profileBgV3, profilePicV3 } from '../../controller/phone/v3/profileimageget.js';
 import { profileImagePresignV3 } from '../../controller/phone/v3/profileimagepresign.js';
-import { profileImageResetV3 } from '../../controller/phone/v3/profileimagereset.js';
-import { mediaCommitV3 } from '../../controller/phone/v3/mediacommit.js';
 import { mediaPresignV3 } from '../../controller/phone/v3/mediapresign.js';
-import { mediaRemoveV3 } from '../../controller/phone/v3/mediaremove.js';
-import { postDeleteV3 } from '../../controller/phone/v3/postdelete.js';
-import { postPutV3 } from '../../controller/phone/v3/postput.js';
 import { postsV3 } from '../../controller/phone/v3/posts.js';
 import { userFeedV3 } from '../../controller/phone/v3/userfeed.js';
 import { userProfileV3 } from '../../controller/phone/v3/userprofile.js';
@@ -30,10 +24,11 @@ import { accountCodeV3, accountCodeVerifyV3 } from '../../controller/phone/v3/ac
 import { loginV3 } from '../../controller/phone/v3/login.js';
 import { logoutV3 } from '../../controller/phone/v3/logout.js';
 import { profileV3 } from '../../controller/phone/v3/profile.js';
-import { RedeemBodySchema, PurchaseIosBodySchema, PurchaseAndroidBodySchema, DeleteCodeBodySchema, LoginBodySchema, UserFeedQuerySchema, UserIdParamsSchema, WeatherBodySchema, PostIdParamsSchema, PostsQuerySchema, PutPostBodySchema } from '../../schemas/index.js';
+import { restoreActivitiesV3, restoreV3 } from '../../controller/phone/v3/restore.js';
+import { RedeemBodySchema, PurchaseIosBodySchema, PurchaseAndroidBodySchema, DeleteCodeBodySchema, LoginBodySchema, UserFeedQuerySchema, UserIdParamsSchema, WeatherBodySchema, PostsQuerySchema } from '../../schemas/index.js';
 import { SyncBodySchema } from '../../schemas/index.js';
 import { DownloadIdParamsSchema, InstallBodySchema, WatchTokenBodySchema } from '../../schemas/index.js';
-import { ActivityIdParamsSchema, CommitBodySchema, DevLoginBodySchema, ProfileCommitBodySchema, ProfileImageParamsSchema, ProfileKindParamsSchema, ProfilePresignBodySchema, FeedQuerySchema, MediaParamsSchema, LogoutBodySchema, PresignBodySchema, RefreshBodySchema } from '../../schemas/index.js';
+import { ActivityIdParamsSchema, DevLoginBodySchema, RestoreActivitiesQuerySchema, RestoreSnapshotQuerySchema, ProfileImageParamsSchema, ProfilePresignBodySchema, FeedQuerySchema, MediaParamsSchema, LogoutBodySchema, PresignBodySchema, RefreshBodySchema } from '../../schemas/index.js';
 
 async function phoneRouterV3(fastify: FastifyInstance) {
   const isAuth = { onRequest: [fastify.authenticate('phone')] };
@@ -66,22 +61,20 @@ async function phoneRouterV3(fastify: FastifyInstance) {
 
   fastify.post('/sync', { ...isAuthBigBody, schema: { body: SyncBodySchema } }, syncV3);
 
+  // A new phone, or a new sign-in: everything small in one answer, then the activities a page at a time (docs/data/api.md section 16b). The sync call is for changes only.
+  fastify.get('/restore', { ...isAuth, schema: { querystring: RestoreSnapshotQuerySchema } }, restoreV3);
+  fastify.get('/restore/activities', { ...isAuth, schema: { querystring: RestoreActivitiesQuerySchema } }, restoreActivitiesV3);
+
   fastify.get('/feed', { ...isAuth, schema: { querystring: FeedQuerySchema } }, feedV3);
   fastify.get('/feed/:activityid', { ...isAuth, schema: { params: ActivityIdParamsSchema } }, feedActivityV3);
   fastify.get('/users/:userid', { ...isAuth, schema: { params: UserIdParamsSchema } }, userProfileV3);
   fastify.get('/users/:userid/feed', { ...isAuth, schema: { params: UserIdParamsSchema, querystring: UserFeedQuerySchema } }, userFeedV3);
   fastify.post('/weather', { ...isAuth, schema: { body: WeatherBodySchema } }, weatherV3);
   fastify.get('/posts', { ...isAuth, schema: { querystring: PostsQuerySchema } }, postsV3);
-  fastify.put('/posts/:postid', { ...isAuth, schema: { params: PostIdParamsSchema, body: PutPostBodySchema } }, postPutV3);
-  fastify.delete('/posts/:postid', { ...isAuth, schema: { params: PostIdParamsSchema } }, postDeleteV3);
   // The media routes take the id of an activity or of a post (ids are random UUIDs, so they never clash).
   fastify.get('/media/:activityid/:value', { onRequest: [fastify.authenticate('phone', { altHeader: 'x-access-token' })], schema: { params: MediaParamsSchema } }, mediaV3);
-  fastify.delete('/media/:activityid/:value', { ...isAuth, schema: { params: MediaParamsSchema } }, mediaRemoveV3);
   fastify.post('/media/:activityid/presign', { ...isAuth, schema: { params: ActivityIdParamsSchema, body: PresignBodySchema } }, mediaPresignV3);
-  fastify.post('/media/:activityid/commit', { ...isAuth, schema: { params: ActivityIdParamsSchema, body: CommitBodySchema } }, mediaCommitV3);
   fastify.post('/profile/image/presign', { ...isAuth, schema: { body: ProfilePresignBodySchema } }, profileImagePresignV3);
-  fastify.post('/profile/image/commit', { ...isAuth, schema: { body: ProfileCommitBodySchema } }, profileImageCommitV3);
-  fastify.delete('/profile/image/:kind', { ...isAuth, schema: { params: ProfileKindParamsSchema } }, profileImageResetV3);
   // The token may also come as X-Access-Token, as for the activity media (the loader follows the redirect to S3 itself).
   const image = { onRequest: [fastify.authenticate('phone', { altHeader: 'x-access-token' })], schema: { params: ProfileImageParamsSchema } };
   fastify.get('/profilepic/:userid/:value', image, profilePicV3);

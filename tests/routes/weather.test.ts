@@ -73,6 +73,17 @@ test('a point off the map is refused, and no token is not served', async () => {
   expect((await app.inject({ method: 'POST', url: '/phone/v3/weather', payload: { lat: 0, lon: 0 } })).statusCode).toBe(400);
 });
 
+test('the watch asks the same question with its own token (its voice coach says the weather); the phone\'s route is not for the watch, and the watch\'s is not for the phone', async () => {
+  keys();
+  vi.stubGlobal('fetch', vi.fn(async () => json(weatherApi)));
+  const fromWatch = await app.inject({ method: 'POST', url: '/wearable/v3/weather', headers: bearer(a.watchToken), payload: { lat: 18.52, lon: 73.85 } });
+  expect(fromWatch.statusCode).toBe(200);
+  expect(fromWatch.json()).toMatchObject({ temp: 294, feels_like: 292, humidity: 55, weather_description: 'Patchy rain possible' });
+  expect((await post({ lat: 18.52, lon: 73.85 }, a.watchToken)).statusCode).toBe(403);
+  expect((await app.inject({ method: 'POST', url: '/wearable/v3/weather', headers: bearer(a.phoneToken), payload: { lat: 1, lon: 2 } })).statusCode).toBe(403);
+  expect((await app.inject({ method: 'POST', url: '/wearable/v3/weather', headers: bearer(a.watchToken), payload: { lat: 91, lon: 0 } })).statusCode).toBe(400);
+});
+
 test('index and icon rules', () => {
   expect([0, 9.9, 10, 24.9, 25, 49, 50, 74, 75, 300].map(aqiFromPm25)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
   expect(iconFor(1000, '2026-01-01 05:59')).toBe('01n');

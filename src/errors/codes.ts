@@ -19,6 +19,8 @@ export const ErrorCode = {
   BAD_MEDIA: 'BAD_MEDIA',
   /** The post is not well formed: nothing to show, or a template without its numbers (docs/data/api.md section 12). */
   BAD_POST: 'BAD_POST',
+  /** Setup cannot be finished: the profile lacks something the journey asks for (gender, date of birth, height, weight; docs/data/api.md section 7). */
+  SETUP_INCOMPLETE: 'SETUP_INCOMPLETE',
   /** The sign-in credential was not accepted (bad, expired or for another app), or the provider is not set up on the server (docs/data/api.md section 1b). */
   LOGIN_REFUSED: 'LOGIN_REFUSED',
   /** The confirmation code for deleting the account is wrong, expired or used up (docs/data/api.md section 8b). */

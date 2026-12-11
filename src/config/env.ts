@@ -36,6 +36,8 @@ export interface Env {
   geoip: { dbPath?: string; accountId?: string; licenseKey?: string };
   /** Signs the `ipref` (a keyed hash of the address); unset, it is derived from the JWT secret. */
   iprefKey: string;
+  /** The sync call's timing log (`services/sync/syncLog.ts`): the share of requests logged (0 to 1; every request slower than `syncSlowMs` is logged whatever the share) and what counts as slow (ms). Only numbers and section names, never a user. */
+  syncLog: { sample: number; slowMs: number };
   /** Behind a load balancer: read the client's address from X-Forwarded-For (`true`, or the number of proxies). Unset: the socket's address. */
   trustProxy: boolean | number;
 }
@@ -93,6 +95,12 @@ function billingEnv(value: string | undefined): 'production' | 'sandbox' | 'both
 }
 
 /** Read on each call (it is cheap) so a test can change a variable. `build()` calls it first, so a missing variable stops the start with a clear message. */
+/** A share from 0 to 1 (`0.05` is one in twenty); anything else is the default. */
+function share(v: string | undefined, fallback: number): number {
+  const n = Number(v);
+  return v !== undefined && v !== '' && Number.isFinite(n) && n >= 0 && n <= 1 ? n : fallback;
+}
+
 export function env(): Env {
   const e = process.env;
   const missing = REQUIRED.filter((k) => !e[k]);
@@ -134,6 +142,7 @@ export function env(): Env {
     billingEnv: billingEnv(e.BILLING_ENV),
     geoip: { dbPath: e.GEOIP_DB_PATH || undefined, accountId: e.MAXMIND_ACCOUNT_ID || undefined, licenseKey: e.MAXMIND_LICENSE_KEY || undefined },
     iprefKey: e.IPREF_KEY || `ipref:${e.JWE_SECRET}`,
+    syncLog: { sample: share(e.SYNC_LOG_SAMPLE, 0.05), slowMs: Number(e.SYNC_SLOW_MS) > 0 ? Number(e.SYNC_SLOW_MS) : 500 },
     trustProxy: trustProxy(e.TRUST_PROXY),
     google: { clientIds: (e.GOOGLE_CLIENT_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean) },
     play: { packageName: e.PLAY_PACKAGE_NAME || 'com.fitanalytica', notifyAudience: e.PLAY_NOTIFY_AUDIENCE || undefined, notifyServiceAccount: e.PLAY_NOTIFY_SERVICE_ACCOUNT || undefined },

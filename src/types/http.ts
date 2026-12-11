@@ -1,8 +1,8 @@
 import type { Static } from '@sinclair/typebox';
-import type { RedeemBodySchema, PurchaseIosBodySchema, PurchaseAndroidBodySchema, PlayNotificationBodySchema, AppStoreNotificationBodySchema, StateQuerySchema, DeleteCodeBodySchema, LoginBodySchema, ProfileBodySchema, UserFeedQuerySchema, UserIdParamsSchema, WeatherBodySchema, PostContentSchema, PostIdParamsSchema, PostsQuerySchema, PutPostBodySchema } from '../schemas/index.js';
+import type { RedeemBodySchema, PurchaseIosBodySchema, PurchaseAndroidBodySchema, PlayNotificationBodySchema, AppStoreNotificationBodySchema, StateQuerySchema, DeleteCodeBodySchema, LoginBodySchema, ProfileBodySchema, UserFeedQuerySchema, UserIdParamsSchema, WeatherBodySchema, PostContentSchema, PostsQuerySchema, PutPostBodySchema } from '../schemas/index.js';
 import type { WalkHistoryBodySchema, WalkTodayBodySchema } from '../schemas/index.js';
 import type { DeviceInfoSchema, InstallBodySchema, WatchTokenBodySchema } from '../schemas/index.js';
-import type { ActivityIdParamsSchema, BatchBodySchema, DevLoginBodySchema, FeedQuerySchema, CommitBodySchema, ProfileCommitBodySchema, ProfileImageParamsSchema, ProfileKindParamsSchema, ProfilePresignBodySchema, LogoutBodySchema, MediaParamsSchema, PresignBodySchema, RefreshBodySchema, RestoreQuerySchema, WearableRestoreQuerySchema, LocationBodySchema } from '../schemas/index.js';
+import type { ActivityIdParamsSchema, BatchBodySchema, DevLoginBodySchema, FeedQuerySchema, CommitBodySchema, ProfileCommitBodySchema, ProfileImageParamsSchema, ProfilePresignBodySchema, LogoutBodySchema, MediaParamsSchema, PresignBodySchema, RefreshBodySchema, RestoreActivitiesQuerySchema, RestoreSnapshotQuerySchema, RestoreQuerySchema, WearableRestoreQuerySchema, LocationBodySchema } from '../schemas/index.js';
 
 // Request bodies, queries and params come from the schemas (src/schemas): one definition for the check and the type.
 export type WalkTodayBody = Static<typeof WalkTodayBodySchema>;
@@ -18,10 +18,8 @@ export type PresignBody = Static<typeof PresignBodySchema>;
 export type CommitBody = Static<typeof CommitBodySchema>;
 export type ProfilePresignBody = Static<typeof ProfilePresignBodySchema>;
 export type ProfileCommitBody = Static<typeof ProfileCommitBodySchema>;
-export type ProfileKindParams = Static<typeof ProfileKindParamsSchema>;
 export type ProfileImageParams = Static<typeof ProfileImageParamsSchema>;
 export type MediaParams = Static<typeof MediaParamsSchema>;
-export type PostIdParams = Static<typeof PostIdParamsSchema>;
 export type PostContent = Static<typeof PostContentSchema>;
 export type PutPostBody = Static<typeof PutPostBodySchema>;
 export type PostsQuery = Static<typeof PostsQuerySchema>;
@@ -32,6 +30,8 @@ export type PurchaseIosBody = Static<typeof PurchaseIosBodySchema>;
 export type PurchaseAndroidBody = Static<typeof PurchaseAndroidBodySchema>;
 export type PlayNotificationBody = Static<typeof PlayNotificationBodySchema>;
 export type AppStoreNotificationBody = Static<typeof AppStoreNotificationBodySchema>;
+export type RestoreSnapshotQuery = Static<typeof RestoreSnapshotQuerySchema>;
+export type RestoreActivitiesQuery = Static<typeof RestoreActivitiesQuerySchema>;
 export type WearableRestoreQuery = Static<typeof WearableRestoreQuerySchema>;
 
 // Replies.
@@ -52,6 +52,8 @@ export interface LoginResponse extends DevLoginResponse {
   /** From the provider, to start the profile's name with (Apple: only on the first sign-in, as the app sent it). */
   givenName: string | null;
   familyName: string | null;
+  /** The first-run journey: `SETUP_DONE` (4) is finished, so the app restores; else it reads the profile and goes on from there (docs/data/api.md section 1b). */
+  stage: number;
 }
 
 export interface LogoutResponse {

@@ -43,7 +43,7 @@ test('a user with nothing: not Pro, no codes, no grants; the catalogue comes wit
   expect(res.statusCode).toBe(200);
   const body = res.json();
   expect(body.accountToken).toMatch(/^[0-9a-f-]{36}$/);
-  expect(body.entitlement).toEqual({ pro: false, source: null, productId: null, lifetime: false, expiresAt: null, codes: [] });
+  expect(body.entitlement).toEqual({ pro: false, source: null, productId: null, originalTransactionId: null, lifetime: false, expiresAt: null, codes: [] });
   expect(body.protection).toEqual({ grants: [] });
   expect(body.catalog.version).toMatch(/^[0-9a-f]{12}$/);
   expect(body.catalog.subscription.mode).toBe('lifetime');

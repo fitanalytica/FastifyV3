@@ -30,7 +30,7 @@ test('the profile and the account, from userinfo and userlogin; nothing internal
     timezone: 'Europe/Copenhagen', iso: 'DK', country: 'Denmark', city: 'Copenhagen', state: 'Capital', lat: 55.62913, lon: 12.48244, profilepic: null, profilebg: null,
     dateregistered: 1665014400, last_access_date: expect.any(Number), geo_source: null, mailids: 'Ab3dE5gH7jK',
   });
-  expect(account).toEqual({ email: 'dummy@example.com', loginused: 'apple' });
+  expect(account).toEqual({ email: 'dummy@example.com', loginused: 'apple', stage: expect.any(Number) });
   for (const hidden of ['geom', 'store_id', 'userid', 'deleted_date']) expect(profile).not.toHaveProperty(hidden);
 });
 

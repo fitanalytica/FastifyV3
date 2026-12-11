@@ -2,7 +2,7 @@ import { test, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { build, createAccount, type Account, type TestApp } from '../helpers/app.js';
 import { PHONE_BATCH, activity, bearer } from '../helpers/fixtures.js';
-import { phoneBatch, phoneDelete } from '../helpers/viaSync.js';
+import { phoneBatch, phoneDelete, phoneMediaCommit, phoneMediaRemove, sync } from '../helpers/viaSync.js';
 
 // S3 is a fake here (an in-memory bucket): the tests check what the server decides, not what S3 does. The signing itself is real and offline.
 const fake = vi.hoisted(() => ({ files: new Map<string, { size: number; contentType: string }>(), failDelete: false }));
@@ -35,8 +35,8 @@ beforeEach(async () => {
 
 const post = (url: string, body: unknown, token = owner.phoneToken) => app.inject({ method: 'POST', url: `/phone/v3/media/${url}`, headers: bearer(token), payload: body as object });
 const presign = (body: object, id = act, token = owner.phoneToken) => post(`${id}/presign`, body, token);
-const commit = (body: object, id = act, token = owner.phoneToken) => post(`${id}/commit`, body, token);
-const remove = (value: string, id = act, token = owner.phoneToken) => app.inject({ method: 'DELETE', url: `/phone/v3/media/${id}/${value}`, headers: bearer(token) });
+const commit = (body: object, id = act, token = owner.phoneToken) => phoneMediaCommit(app, token, id, body);
+const remove = (value: string, id = act, token = owner.phoneToken) => phoneMediaRemove(app, token, id, value);
 const list = async () => (await app.pg.writer.query('SELECT media_v2 FROM activities WHERE activityid = $1', [act])).rows[0].media_v2 as { value: string }[];
 const upload = (value: string, size = 1000, contentType = 'image/webp', id = act) => fake.files.set(`${id}/${value}`, { size, contentType });
 const name = (ext = 'webp') => `${randomUUID()}.${ext}`;
@@ -249,4 +249,45 @@ test('deleting an activity deletes all its files in S3, and still succeeds when 
   fake.failDelete = false;
   expect((await phoneDelete(app, owner.phoneToken, act)).statusCode).toBe(204); // a repeat tries again
   expect(fake.files.has(`${act}/again.webp`)).toBe(false);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------- the section itself
+
+test('the media section: removals go first, each item is answered alone under activityid/value, a refused one does not stop the others', async () => {
+  const [keep, gone, missing] = [name(), name(), name()];
+  upload(keep); upload(gone); upload(missing, 1000, 'image/webp'); fake.files.delete(`${act}/${missing}`);
+  await commit({ value: gone, type: 'photo', dimension: [1, 1] });
+  const fresh = name(); upload(fresh);
+  const res = await sync(app, owner.phoneToken, {
+    media: {
+      remove: [{ activityid: act, value: gone }, { activityid: randomUUID(), value: name() }],
+      commit: [
+        { activityid: act, value: keep, type: 'photo', dimension: [1, 1] },
+        { activityid: act, value: missing, type: 'photo', dimension: [1, 1] },
+        { activityid: act, value: fresh, type: 'photo', dimension: [2, 2] },
+      ],
+    },
+  });
+  const r = res.json().results.media;
+  expect(r.ok).toBe(true); // a refusal belongs to its file, not to the section
+  expect(r.remove[`${act}/${gone}`]).toBe('ok');
+  expect(Object.values(r.remove).filter((v) => v === 'NOT_FOUND')).toHaveLength(1);
+  expect(r.commit[`${act}/${keep}`].media_v2.map((i: { value: string }) => i.value)).toEqual([keep]); // `gone` was removed before the commits
+  expect(r.commit[`${act}/${missing}`]).toBe('BAD_MEDIA');
+  expect(r.commit[`${act}/${fresh}`].media_v2).toHaveLength(2);
+  expect((await list()).map((i) => i.value)).toEqual([keep, fresh]);
+});
+
+test('the media section checks its own shape: empty lists, more than 20, an unknown key, a bad id or name', async () => {
+  const item = { activityid: act, value: name(), type: 'photo', dimension: [1, 1] };
+  for (const up of [{ commit: [] }, { remove: [] }, { commit: Array.from({ length: 21 }, () => item) }, { remove: [{ activityid: act, value: '../x' }] }, { remove: [{ activityid: 'nope', value: 'a.webp' }] }, { commit: [{ ...item, dimension: [0, 5] }] }, { other: 1 }]) {
+    const res = await sync(app, owner.phoneToken, { media: up });
+    expect(res.json().results.media, JSON.stringify(up)).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+  }
+});
+
+test('the old commit and remove routes are gone', async () => {
+  const v = name();
+  expect((await app.inject({ method: 'POST', url: `/phone/v3/media/${act}/commit`, headers: bearer(owner.phoneToken), payload: { value: v, type: 'photo', dimension: [1, 1] } })).statusCode).toBe(404);
+  expect((await app.inject({ method: 'DELETE', url: `/phone/v3/media/${act}/${v}`, headers: bearer(owner.phoneToken) })).statusCode).toBe(404);
 });

@@ -271,63 +271,11 @@ test('all the sections together: one request, one answer with a result for each 
   await app.pg.writer.query('DELETE FROM activities WHERE activityid = $1', [x.activityid]);
 });
 
-// ---- the restore in one go (docs/data/sync.md section 5)
-import { RESTORE_MAX_CHARS } from '../../src/services/sync/restore.js';
+// ---- the restore is not part of the sync call any more (GET /restore: tests/routes/restore-all.test.ts)
 
-test('restore: the step history and the first page of activities in ONE request; more while there is a next page, and the cursor gives the rest', async () => {
-  const acts = Array.from({ length: 5 }, (_, i) => activity(a.phoneDownloadid, { startdate: 1731600000 + i * 100, enddate: 1731600050 + i * 100 }));
-  await sync({ up: { activities: { send: acts }, walk: { history: HISTORY, today: { ...TODAY, stepcount: 4900 } } } });
-  const first = (await app.inject({ method: 'POST', url: '/phone/v3/sync', headers: bearer(a.phoneToken), payload: { restore: { walk: true, activities: { limit: 2 } } } })).json();
-  expect(first.results.restore).toEqual({ ok: true });
-  expect(first.more).toBe(true);
-  expect(first.down.restore.walk).toMatchObject({ dtgraph: today, stepcount: 4900, history_base: today, dtgraph_json: [1, 2, 0], stepcount_json: [5000, 6000, 7000], iso_json: [['IN', 2], ['FR', 1]] });
-  expect(first.down.restore.walk).not.toHaveProperty('descend_json');
-  const page1 = first.down.restore.activities;
-  expect(page1.activities.map((x: { activityid: string }) => x.activityid)).toEqual([acts[4].activityid, acts[3].activityid]);
-  expect(page1.total).toBeGreaterThanOrEqual(5);
-  const rest: string[] = [];
-  let next = page1.next as string | null;
-  for (let i = 0; next && i < 20; i++) {
-    const p = (await app.inject({ method: 'POST', url: '/phone/v3/sync', headers: bearer(a.phoneToken), payload: { restore: { activities: { limit: 2, before: next } } } })).json();
-    expect(p.down.restore.walk).toBeUndefined();   // the small parts only when asked for
-    expect(p.down.restore.activities.total).toBeNull();
-    rest.push(...p.down.restore.activities.activities.map((x: { activityid: string }) => x.activityid));
-    next = p.down.restore.activities.next;
-    expect(p.more).toBe(next !== null);
-  }
-  expect(rest).toEqual(expect.arrayContaining([acts[2].activityid, acts[1].activityid, acts[0].activityid]));
-  await app.pg.writer.query('DELETE FROM activities WHERE activityid = ANY($1)', [acts.map(x => x.activityid)]);
-});
-
-test('restore: a user with no steps row gets walk null; an empty account gets an empty first page', async () => {
-  const b = await createAccount(app);
-  try {
-    const r = (await app.inject({ method: 'POST', url: '/phone/v3/sync', headers: bearer(b.phoneToken), payload: { restore: { walk: true, activities: {} } } })).json();
-    expect(r.down.restore).toEqual({ walk: null, activities: { activities: [], next: null, total: 0 } });
-    expect(r.more).toBe(false);
-  } finally {
-    await b.remove();
-  }
-});
-
-test('restore: it comes with the sections of the same call (sent first, then read), and is refused for itself only', async () => {
-  const x = activity(a.phoneDownloadid, { startdate: 1731700000, enddate: 1731700050 });
-  const r = (await app.inject({ method: 'POST', url: '/phone/v3/sync', headers: bearer(a.phoneToken), payload: { up: { activities: { send: [x] } }, restore: { activities: { limit: 300 } } } })).json();
-  expect(r.results.activities.send[0].status).toBe('created');
-  expect(r.down.restore.activities.activities.map((i: { activityid: string }) => i.activityid)).toContain(x.activityid);
-  for (const restore of [{ activities: { limit: 0 } }, { activities: { limit: 301 } }, { activities: { before: 'nope' } }, { other: true }, { walk: 'yes' }]) {
-    const bad = (await app.inject({ method: 'POST', url: '/phone/v3/sync', headers: bearer(a.phoneToken), payload: { restore } })).json();
-    expect(bad.results.restore).toEqual({ ok: false, code: 'BAD_REQUEST' });
-  }
-  await app.pg.writer.query('DELETE FROM activities WHERE activityid = $1', [x.activityid]);
-});
-
-test('restore: the page is a JSON text from the database, cut to fit the size limit', () => {
-  expect(RESTORE_MAX_CHARS).toBeGreaterThan(1_000_000);
-});
-
-test('restore: the watch token is refused (the call is for the phone)', async () => {
-  expect((await app.inject({ method: 'POST', url: '/phone/v3/sync', headers: bearer(a.watchToken), payload: { restore: { walk: true } } })).statusCode).toBe(403);
+test('the sync call is for changes only: a `restore` in it asks for nothing and is not answered', async () => {
+  const r = (await sync({ up: {}, restore: { walk: true, activities: {} } })).json();
+  expect(r).toEqual({ results: {}, down: {}, more: false });
 });
 
 test('device: a push token is kept; an empty one or none keeps it; null takes it away (the user turned notifications off)', async () => {
@@ -442,4 +390,61 @@ test('watchNames: the model names of the user\'s own watches the server knows; a
     await app.pg.writer.query('DELETE FROM downloads WHERE downloadid = ANY($1::uuid[])', [[mine, unknown, theirs]]);
     await other.remove();
   }
+});
+
+test('the call is timed: the sections cost is recorded when asked for, and the answer is the same without it', async () => {
+  const { runSync } = await import('../../src/services/sync/runSync.js');
+  const ctx = { userid: a.userid, auth: { deviceType: 'phone' } as never, ip: undefined };
+  const timings: Record<string, { applyMs: number; readMs?: number }> = {};
+  const timed = await runSync(app, ctx, { up: { walk: { today: TODAY }, rank: {} } }, timings);
+  const plain = await runSync(app, ctx, { up: { walk: { today: TODAY }, rank: {} } });
+  expect(Object.keys(timings).sort()).toEqual(['rank', 'walk']);
+  expect(timings.walk.applyMs).toBeGreaterThanOrEqual(0);
+  expect(timed.results).toEqual(plain.results);
+});
+
+// ---- writes only when something changed (docs/data/sync.md section 8b). `xmin` is the id of the transaction that wrote the row's current version: it stays the same only when the row was not written again.
+const xmin = async (table: string, key: string, id: string) => (await app.pg.writer.query(`SELECT xmin::text AS x FROM ${table} WHERE ${key} = $1`, [id])).rows[0].x as string;
+
+test('walk today: the same numbers again, or lower ones the same day, write nothing; more steps, a new day or a new goal do', async () => {
+  await sync({ up: { walk: { today: { ...TODAY, stepcount: 5000 } } } });
+  const first = await xmin('walkdata', 'userid', a.userid);
+  await sync({ up: { walk: { today: { ...TODAY, stepcount: 5000 } } } });                        // the same
+  await sync({ up: { walk: { today: { ...TODAY, stepcount: 4000 } } } });                        // lower, the same day (the higher is kept)
+  expect(await xmin('walkdata', 'userid', a.userid)).toBe(first);
+  expect((await row()).stepcount).toBe(5000);
+  await sync({ up: { walk: { today: { ...TODAY, stepcount: 5100 } } } });                        // more steps
+  const second = await xmin('walkdata', 'userid', a.userid);
+  expect(second).not.toBe(first);
+  await sync({ up: { walk: { today: { ...TODAY, stepcount: 5100, steps_goal: 9000 } } } });      // another goal
+  expect(await xmin('walkdata', 'userid', a.userid)).not.toBe(second);
+  expect((await row()).steps_goal).toBe(9000);
+});
+
+test('walk history: the same history again writes nothing; a changed one does', async () => {
+  await sync({ up: { walk: { history: HISTORY } } });
+  const first = await xmin('walkdata', 'userid', a.userid);
+  await sync({ up: { walk: { history: HISTORY } } });
+  expect(await xmin('walkdata', 'userid', a.userid)).toBe(first);
+  await sync({ up: { walk: { history: { ...HISTORY, stepcount_json: [5000, 6000, 7001] } } } });
+  expect(await xmin('walkdata', 'userid', a.userid)).not.toBe(first);
+  expect((await row()).stepcount_json).toEqual([5000, 6000, 7001]);
+});
+
+test('device: the last access moves at most once a day; a field that changed, and a push token taken away, are written at once', async () => {
+  const dev = () => app.pg.writer.query('SELECT last_access_date, appversion, fcm_token FROM downloads WHERE downloadid = $1', [a.phoneDownloadid]).then((r) => r.rows[0]);
+  await app.pg.writer.query(`UPDATE downloads SET last_access_date = extract(epoch from now())::int - 100, appversion = '1.0.0', fcm_token = 'tok' WHERE downloadid = $1`, [a.phoneDownloadid]);
+  const before = await xmin('downloads', 'downloadid', a.phoneDownloadid);
+  const lastBefore = (await dev()).last_access_date;
+  await sync({ up: { device: { appVersion: '1.0.0' } } });                                      // nothing new
+  expect(await xmin('downloads', 'downloadid', a.phoneDownloadid)).toBe(before);
+  expect((await dev()).last_access_date).toBe(lastBefore);
+  await sync({ up: { device: { appVersion: '1.0.1' } } });                                      // a new version
+  expect((await dev()).appversion).toBe('1.0.1');
+  expect(await xmin('downloads', 'downloadid', a.phoneDownloadid)).not.toBe(before);
+  await app.pg.writer.query(`UPDATE downloads SET last_access_date = extract(epoch from now())::int - 90000 WHERE downloadid = $1`, [a.phoneDownloadid]);
+  await sync({ up: { device: { appVersion: '1.0.1' } } });                                      // a day old: moved
+  expect((await dev()).last_access_date).toBeGreaterThan(Math.floor(Date.now() / 1000) - 60);
+  await sync({ up: { device: { fcmToken: null } } });                                            // notifications off
+  expect((await dev()).fcm_token).toBeNull();
 });

@@ -13,7 +13,7 @@ vi.mock('../../src/services/auth/providers/keys.js', async () => {
 });
 
 import { appleClientSecret, exchangeAppleCode, revokeAppleToken } from '../../src/services/auth/providers/apple.js';
-import { probe } from '../helpers/viaSync.js';
+import { phoneProfilePut, probe, sync } from '../helpers/viaSync.js';
 
 let app: TestApp;
 let signing: CryptoKey;
@@ -38,7 +38,10 @@ afterAll(async () => {
   delete process.env.LOGIN_RATE_LIMIT;
   for (const sub of made) {
     const r = await app.pg.writer.query('DELETE FROM userlogin WHERE applegoogleid = $1 RETURNING userid', [sub]);
-    if (r.rows[0]) await app.pg.writer.query('DELETE FROM downloads WHERE userid = $1', [r.rows[0].userid]);
+    if (r.rows[0]) {
+      await app.pg.writer.query('DELETE FROM downloads WHERE userid = $1', [r.rows[0].userid]);
+      await app.pg.writer.query('DELETE FROM userinfo WHERE userid = $1', [r.rows[0].userid]); // made at sign-in; no foreign key
+    }
   }
   await app.close();
 });
@@ -261,4 +264,88 @@ test('revoking a token made for the Services ID: Apple refuses the app first, ac
   expect(seen).toEqual([APPLE_ID]);
   const secret = await jwtVerify(await appleClientSecret(1_800_000_000, SERVICES_ID), ec.publicKey, { currentDate: new Date(1_800_000_100 * 1000) });
   expect(secret.payload.sub).toBe(SERVICES_ID);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------- the profile row and the first-run stage
+
+const info = async (userid: string) => (await app.pg.writer.query('SELECT * FROM userinfo WHERE userid = $1', [userid])).rows[0];
+
+test('the first sign-in makes the login row at stage 2 and the profile row with it (name from the provider, the device\'s timezone, a place from the IP address, the support reference)', async () => {
+  setup();
+  const { jwt, sub } = await token('google', { email: 'new@example.com', given_name: 'Asha', family_name: 'Rao' });
+  const res = await login({ provider: 'google', idToken: jwt, deviceInfo: { timezone: 'Asia/Kolkata' } });
+  const body = res.json();
+  expect(body.stage).toBe(2);
+  expect((await rows(sub))[0].stage).toBe(2);
+  const r = await info(body.userid);
+  expect(r).toMatchObject({ fname: 'Asha', lname: 'Rao', timezone: 'Asia/Kolkata', hideprofile: false, gender: null, dobglobal: null, height: null, weight: null });
+  expect(r.dateregistered).toBeGreaterThan(1_700_000_000);
+  expect(r.mailids).toMatch(/^[A-Za-z0-9]{11}$/);
+  expect(r.store_id).toBeTruthy();
+  const profile = await app.inject({ url: '/phone/v3/profile', headers: bearer(body.accessToken) });
+  expect(profile.statusCode).toBe(200); // no more 404 for a user who has signed in
+  expect(profile.json().account.stage).toBe(2);
+});
+
+test('a later sign-in never touches the profile or the stage: a finished journey (4) stays 4, and what the user saved stays', async () => {
+  setup();
+  const { jwt, sub } = await token('google', { given_name: 'Asha' });
+  const first = (await login({ provider: 'google', idToken: jwt })).json();
+  await app.pg.writer.query(`UPDATE userinfo SET fname = 'Changed', weight = 61 WHERE userid = $1`, [first.userid]);
+  await app.pg.writer.query('UPDATE userlogin SET stage = 4 WHERE userid = $1', [first.userid]);
+  const again = (await login({ provider: 'google', idToken: (await token('google', { sub, given_name: 'Other' })).jwt })).json();
+  expect(again.stage).toBe(4);
+  expect(await info(first.userid)).toMatchObject({ fname: 'Changed', weight: 61 });
+});
+
+test('a login that has no profile row (from before this) is given one at its next sign-in, and keeps its stage', async () => {
+  setup();
+  const { jwt, sub } = await token('google', { given_name: 'Old' });
+  const first = (await login({ provider: 'google', idToken: jwt })).json();
+  await app.pg.writer.query('DELETE FROM userinfo WHERE userid = $1', [first.userid]);
+  await app.pg.writer.query('UPDATE userlogin SET stage = 1 WHERE userid = $1', [first.userid]);
+  const again = (await login({ provider: 'google', idToken: (await token('google', { sub })).jwt })).json();
+  expect(again.stage).toBe(1);
+  expect(await info(first.userid)).toBeDefined();
+});
+
+test('the install is stage 1 on its download row', async () => {
+  const downloadid = randomUUID();
+  const res = await app.inject({ method: 'POST', url: '/phone/v3/download', payload: { downloadid, deviceid: randomUUID(), platform: 'ios' } as object });
+  expect(res.statusCode).toBe(200);
+  const r = await app.pg.writer.query('SELECT stage FROM downloads WHERE downloadid = $1', [downloadid]);
+  expect(r.rows[0].stage).toBe(1);
+  await app.pg.writer.query('DELETE FROM downloads WHERE downloadid = $1', [downloadid]);
+});
+
+test('setupDone: refused while the profile lacks gender, date of birth, height or weight; accepted when all four are there; the stage is 4 and stays 4', async () => {
+  setup();
+  const { jwt } = await token('google', { given_name: 'Asha' });
+  const user = (await login({ provider: 'google', idToken: jwt })).json();
+  const done = async () => (await sync(app, user.accessToken, { profile: { setupDone: true } })).json().results.profile;
+  expect(await done()).toMatchObject({ ok: false, code: 'SETUP_INCOMPLETE', setupDone: 'SETUP_INCOMPLETE' });
+  await phoneProfilePut(app, user.accessToken, { gender: 'female', dobglobal: 252460800, height: 165 });
+  expect((await done()).code).toBe('SETUP_INCOMPLETE'); // the weight is still missing
+  expect((await app.pg.writer.query('SELECT stage FROM userlogin WHERE userid = $1', [user.userid])).rows[0].stage).toBe(2);
+  await phoneProfilePut(app, user.accessToken, { weight: 60 });
+  expect(await done()).toMatchObject({ ok: true, setupDone: { stage: 4 } });
+  expect((await app.pg.writer.query('SELECT stage FROM userlogin WHERE userid = $1', [user.userid])).rows[0].stage).toBe(4);
+  expect(await done()).toMatchObject({ ok: true, setupDone: { stage: 4 } }); // a repeat changes nothing
+  // editing later never lowers it
+  await phoneProfilePut(app, user.accessToken, { weight: 62 });
+  expect((await app.pg.writer.query('SELECT stage FROM userlogin WHERE userid = $1', [user.userid])).rows[0].stage).toBe(4);
+});
+
+test('setupDone and the put in one request: the fields are saved first, then the journey is finished', async () => {
+  setup();
+  const user = (await login({ provider: 'google', idToken: (await token('google')).jwt })).json();
+  const res = await sync(app, user.accessToken, { profile: { put: { gender: 'male', dobglobal: 252460800, height: 180, weight: 75 }, setupDone: true } });
+  expect(res.json().results.profile).toMatchObject({ ok: true, setupDone: { stage: 4 } });
+});
+
+test('the new profile row starts with a place (here from the device\'s region: an IP address in a test has none), marked as not from GPS, and with no coordinates rather than 0, 0', async () => {
+  setup();
+  const user = (await login({ provider: 'google', idToken: (await token('google')).jwt, deviceInfo: { region: 'IN' } })).json();
+  const r = await info(user.userid);
+  expect(r).toMatchObject({ iso: 'IN', geo_source: 1, lat: null, geom: null });
 });

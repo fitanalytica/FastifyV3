@@ -8,6 +8,11 @@ import { mergeWeeks } from '../../src/services/plan/runPlan.js';
 // together make more requests than the rate limit allows in a minute.
 let app: TestApp;
 let c: Account;
+/** The restore snapshot (GET /restore): a finished user's everything small. The test accounts are made at stage 0, so the journey is finished first. */
+const snapshot = async (acc: { userid: string; phoneToken: string }) => {
+  await app.pg.writer.query('UPDATE userlogin SET stage = 4 WHERE userid = $1', [acc.userid]);
+  return (await app.inject({ url: '/phone/v3/restore', headers: bearer(acc.phoneToken) })).json();
+};
 const sync = (payload: unknown, token = c.phoneToken) => app.inject({ method: 'POST', url: '/phone/v3/sync', headers: bearer(token), payload: payload as object });
 const START = 1_795_478_400;
 const W1 = [1, 'o', '-.R.R.L'] as const;
@@ -79,17 +84,17 @@ test('a new plan ends the one still running, and the restore gives the running p
   const mine = await createAccount(app);
   const a = randomUUID();
   const b = randomUUID();
-  expect((await sync({ restore: { plan: true } }, mine.phoneToken)).json().down.restore.plan).toEqual({ current: null });
+  expect((await snapshot(mine)).plan).toEqual({ current: null });
   await send(plan(a, { weeks: [W1] }), mine.phoneToken);
   await send(plan(b, { started_on: START + 8 * 86_400 }), mine.phoneToken);
   const ended = (await app.pg.writer.query('SELECT plan_id, ended_on FROM run_plans WHERE userid = $1 ORDER BY started_on', [mine.userid])).rows;
   expect(Number(ended[0].ended_on)).toBe(START + 8 * 86_400);
   expect(ended[1].ended_on).toBeNull();
-  const running = (await sync({ restore: { plan: true } }, mine.phoneToken)).json().down.restore.plan.current;
+  const running = (await snapshot(mine)).plan.current;
   expect(running).toMatchObject({ plan_id: b, started_on: START + 8 * 86_400, ended_on: null, run_days: 84, weeks: [] });
   // The running plan ends: the latest that ended comes back, with its days.
   await send(plan(b, { started_on: START + 8 * 86_400, ended_on: START + 20 * 86_400, settings_at: 500 }), mine.phoneToken);
-  const last = (await sync({ restore: { plan: true } }, mine.phoneToken)).json().down.restore.plan.current;
+  const last = (await snapshot(mine)).plan.current;
   expect(last).toMatchObject({ plan_id: b, ended_on: START + 20 * 86_400 });
   await mine.remove();
 });

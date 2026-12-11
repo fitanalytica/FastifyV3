@@ -2,7 +2,7 @@ import { test, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { build, createAccount, type Account, type TestApp } from '../helpers/app.js';
 import { PHONE_BATCH, activity, bearer } from '../helpers/fixtures.js';
-import { phoneBatch, probe } from '../helpers/viaSync.js';
+import { phoneBatch, phonePostPut, probe } from '../helpers/viaSync.js';
 
 // Deleting an account (docs/data/api.md section 8b): the e-mailed code, then every row and every file of the user. S3, e-mail and Apple are stand-ins.
 const fake = vi.hoisted(() => ({
@@ -63,7 +63,7 @@ async function user(over: { email?: string | null; profilepic?: string | null } 
   const acts = [activity(acc.phoneDownloadid, { startdate: 1_960_000_000, enddate: 1_960_000_100 }), activity(acc.phoneDownloadid, { startdate: 1_960_001_000, enddate: 1_960_001_100 })];
   await phoneBatch(app, acc.phoneToken, acts);
   const postid = randomUUID();
-  await app.inject({ method: 'PUT', url: `/phone/v3/posts/${postid}`, headers: bearer(acc.phoneToken), payload: { posted_at: 1_960_002_000, content: { v: 1, title: 'Hello' } } });
+  await phonePostPut(app, acc.phoneToken, postid, { posted_at: 1_960_002_000, content: { v: 1, title: 'Hello' } });
   await w().query('UPDATE usertokens SET apple_refresh_token = $2 WHERE userid = $1 AND device = $3', [acc.userid, `apple-${acc.userid.slice(0, 8)}`, 'test']);
   return { acc, activityids: acts.map((x) => x.activityid), postid };
 }

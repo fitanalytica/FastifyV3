@@ -14,6 +14,16 @@ const act = (over: Record<string, unknown> = {}) => activity(me.phoneDownloadid,
 const post = (token: string | null, activities: unknown) => phoneBatch(app, token, activities);
 const send = (activities: unknown) => post(me.phoneToken, activities);
 
+test('the start point is kept to 5 decimals (rounded) in lat, lon and geom alike', async () => {
+  const a = act({ lat: 12.9715994, lon: 77.5945664 });
+  expect((await send([a])).statusCode).toBe(200);
+  const r = (await app.pg.writer.query('SELECT lat, lon, geom[0] AS gx, geom[1] AS gy FROM activities WHERE activityid = $1', [a.activityid])).rows[0];
+  expect(r.lat).toBeCloseTo(12.9716, 5);
+  expect(r.lon).toBeCloseTo(77.59457, 5);
+  expect(r.gx).toBeCloseTo(77.59457, 9);
+  expect(r.gy).toBeCloseTo(12.9716, 9);
+});
+
 test('creates a row: owner from the token, tosend from the device, geom from lat/lon, nulls stay NULL', async () => {
   const a = act();
   const res = await send([a]);
@@ -23,7 +33,7 @@ test('creates a row: owner from the token, tosend from the device, geom from lat
   expect(r.userid).toBe(me.userid);                 // not the userid in the body
   expect(r.tosend).toBe(1);
   expect(r.iswatch).toBe(false);
-  expect(r.gx).toBeCloseTo(77.594566, 9); expect(r.gy).toBeCloseTo(12.971599, 9); // exact doubles, longitude first
+  expect(r.gx).toBeCloseTo(77.59457, 9); expect(r.gy).toBeCloseTo(12.9716, 9); // 5 decimals, as doubles, longitude first
   expect(r.activitylat).toEqual([0, 12, 15]);
   expect(r.activitydetail_v2).toEqual({ enc: 1, tz: 19800, breaks: [] });
   expect(r.activitybpm_v2).toBeNull();

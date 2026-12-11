@@ -21,6 +21,8 @@ export interface Entitlement {
   /** `own`: bought (or the buyer's own seat); `gifted`: redeemed from someone's code; `null` when not Pro. */
   source: 'own' | 'gifted' | null;
   productId: string | null;
+  /** The first transaction of the plan across its renewals (the membership's `reference_id`), as the old app's subscription answer had it; `null` when not Pro. */
+  originalTransactionId: string | null;
   /** A lifetime has no end: `expiresAt` is then `null`. */
   lifetime: boolean;
   /** Epoch seconds, or `null` for a lifetime or when not Pro. */
@@ -28,7 +30,7 @@ export interface Entitlement {
   codes: InviteCode[];
 }
 
-interface ActiveRow { buyer_userid: string; product_id: string | null; expires_s: string }
+interface ActiveRow { buyer_userid: string; product_id: string | null; reference_id: string | null; expires_s: string }
 interface CodeRow { invite_code: string; created_date: string | null; shared_date: string | null; redeemed_date: string | null; fname: string | null; lname: string | null }
 
 const num = (v: string | null) => (v === null ? undefined : Number(v));
@@ -39,7 +41,7 @@ export async function getEntitlement(app: FastifyInstance, userid: string, pool:
   const [active, codes] = await Promise.all([
     pool.query<ActiveRow>(
       `WITH m AS (${source})
-       SELECT buyer_userid, product_id, ${EXPIRES_S} AS expires_s FROM m
+       SELECT buyer_userid, product_id, reference_id, ${EXPIRES_S} AS expires_s FROM m
         WHERE ((buyer_userid = $1 AND invite_code IS NULL) OR redeemed_by_userid = $1) AND ${EXPIRES_S} > $2
         ORDER BY expires_s DESC LIMIT 1`,
       [userid, now],
@@ -59,6 +61,7 @@ export async function getEntitlement(app: FastifyInstance, userid: string, pool:
     pro: !!row,
     source: row ? (row.buyer_userid === userid ? 'own' : 'gifted') : null,
     productId: row?.product_id ?? null,
+    originalTransactionId: row?.reference_id ?? null,
     lifetime,
     expiresAt: row && !lifetime ? Number(row.expires_s) : null,
     codes: codes.rows.map((r) => ({

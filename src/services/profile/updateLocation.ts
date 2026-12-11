@@ -2,10 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import { errors } from '../../errors/AppError.js';
 import { ErrorCode } from '../../errors/codes.js';
 import type { LocationBody, LocationResponse } from '../../types/index.js';
+import { roundCoord } from '../location/coords.js';
 import { countries, isCountryCode } from '../location/countries.js';
 
 // docs/data/server.md section 7, the phone's location (`X-Location: on`): exact coordinates, the source is GPS (geo_source = 2).
-// `lat` and `lon` are REAL columns (about 7 digits), so the exact point is in `geom`, which holds doubles (longitude first).
+// Coordinates are kept to 5 decimals (about a metre; `services/location/coords.ts`), in `lat`, `lon` and `geom` alike (`geom` holds doubles, longitude first).
 const SQL = `
   UPDATE userinfo
      SET lat = $2::float8, lon = $3::float8, city = left($4, 50), state = left($5, 50), iso = $6,
@@ -30,9 +31,11 @@ export async function updateLocation(app: FastifyInstance, userid: string, body:
     throw errors.BadRequest('(0, 0) is not a location', ErrorCode.BAD_REQUEST);
   }
   const state = body.state?.trim() || null;
-  const r = await app.pg.writer.query(SQL, [userid, body.lat, body.lon, city, state, iso]);
+  // Kept to 5 decimals (about a metre) in `lat`, `lon` and `geom` alike.
+  const [lat, lon] = [roundCoord(body.lat), roundCoord(body.lon)];
+  const r = await app.pg.writer.query(SQL, [userid, lat, lon, city, state, iso]);
   if (!r.rowCount) {
     throw errors.NotFound('No profile yet', ErrorCode.NOT_FOUND);
   }
-  return { lat: body.lat, lon: body.lon, city: city.slice(0, 50), state: state ? state.slice(0, 50) : null, iso, country: countries[iso] };
+  return { lat, lon, city: city.slice(0, 50), state: state ? state.slice(0, 50) : null, iso, country: countries[iso] };
 }

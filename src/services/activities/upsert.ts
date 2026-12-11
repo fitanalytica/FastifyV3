@@ -4,7 +4,7 @@ import { collectDownloadIds, parseActivity } from './validate.js';
 import { previewFromTrack } from './preview.js';
 import { getWeather } from '../weather/getWeather.js';
 
-// docs/data/api.md section 2, server.md section 2, format.md section 1.
+// docs/data/api.md section 2, server.md section 2, format.md section 1. The start point (`lat`, `lon` and `geom`) is kept to 5 decimals (about a metre, rounded: the same as a user's place, `services/location/coords.ts`).
 export const MAX_BATCH = 20;
 
 const COLS = `activityid uuid, downloadid uuid, startdate int, enddate int, dtgraph int,
@@ -25,7 +25,7 @@ INSERT INTO activities (activityid, userid, downloadid, startdate, enddate, dtgr
   temp, realfeel, humidity, duration, stepcount, distance, wind, uvi, iso, weathericon, weather, city, state, aqi,
   iswatch, description, activitydetail_v2, activitybpm_v2, activitylat, activitylon, activitytimenow,
   activityelevation, activitydistance, device, media_v2, route_preview, tosend)
-SELECT activityid, $2::uuid, downloadid, startdate, enddate, dtgraph, lat, lon, ST_SetSRID(ST_MakePoint(lon, lat), 4326),
+SELECT activityid, $2::uuid, downloadid, startdate, enddate, dtgraph, round(lat::numeric, 5)::float8, round(lon::numeric, 5)::float8, ST_SetSRID(ST_MakePoint(round(lon::numeric, 5)::float8, round(lat::numeric, 5)::float8), 4326),
   temp, realfeel, humidity, duration, stepcount, distance, wind, uvi, left(iso, 2), left(weathericon, 3),
   left(weather, 100), left(city, 50), left(state, 50), aqi,
   COALESCE(iswatch, false), description, ${J('activitydetail_v2')}, ${J('activitybpm_v2')}, ${J('activitylat')},

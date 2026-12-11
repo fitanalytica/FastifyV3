@@ -22,7 +22,6 @@ export const ProfilePresignBodySchema = Type.Object({
   bytes: Type.Integer({ minimum: 1, maximum: 20 * 1024 * 1024 }),
 });
 export const ProfileCommitBodySchema = Type.Object({ kind: Kind, value: Type.String({ pattern: '^[0-9a-fA-F-]{36}\\.(webp|jpg)$' }) });
-export const ProfileKindParamsSchema = Type.Object({ kind: Kind });
 /** GET /phone/v3/profilepic/:userid/:value and /profilebg/:userid/:value. */
 export const ProfileImageParamsSchema = Type.Object({ userid: Type.String({ format: 'uuid' }), value: Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$' }) });
 

@@ -30,7 +30,12 @@ export interface ActivityInput {
   activitytimenow?: number[] | null;
   activityelevation?: number[] | null;
   activitydistance?: number[] | null;
-  activitydetail_v2?: Record<string, unknown> | null;
+  /** One speed code per point: 0 the first point after a pause, 1 walk, 2 fast walk, 3 slow run, 4 fast run, 5 ride (format.md section 3). An indoor run or walk has no route: its samples are `activitytimenow`, `activitydistance` and `activitysteps`. */
+  activitydetail?: number[] | null;
+  /** Indoor only: the steps counted by each sample. */
+  activitysteps?: number[] | null;
+  /** The small settings of the activity: `{ enc, tz, type, src?, late?, plan? }` (format.md section 3). A row is NEW-format when this is present. */
+  activityconfig?: Record<string, unknown> | null;
   activitybpm_v2?: Record<string, unknown> | null;
   device?: Record<string, unknown> | null;
   /** Stored as received; the media slice defines the items (format.md section 4). */

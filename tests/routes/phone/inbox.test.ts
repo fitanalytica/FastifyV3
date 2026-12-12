@@ -31,7 +31,8 @@ test('the inbox holds what the watch uploaded, oldest first, in the form it was 
   expect(activities[1].lat).toBe(-33.86882); expect(activities[1].lon).toBe(151.2093);   // 5 decimals
   expect(first.activitylat).toEqual([0, 12, 15]);                                         // the compact arrays, as stored
   expect(first.activitytimenow).toEqual([1731480000, 1, 2]);
-  expect(first.activitydetail_v2).toEqual({ enc: 1, tz: 19800, breaks: [] });
+  expect(first.activityconfig).toEqual({ enc: 1, tz: 19800, type: 'run' });
+  expect(first.activitydetail).toEqual([1, 1, 1]);
   expect(first.media_v2).toEqual([]);
   expect(first).not.toHaveProperty('userid');
   expect(first).not.toHaveProperty('tosend');

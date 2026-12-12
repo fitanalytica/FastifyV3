@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { errors } from '../../errors/AppError.js';
 import { ErrorCode } from '../../errors/codes.js';
 import { ACTIVITY_FULL } from '../activities/columns.js';
+import { cropForViewer } from '../activities/crop.js';
 import { authorJson } from './getFeed.js';
 
 // docs/data/api.md section 11. The whole of one activity of someone else, for the details screen opened from a feed card: the same author and the activity exactly as
@@ -19,5 +20,7 @@ export async function getPublicActivity(app: FastifyInstance, requester: string,
   const r = await app.pg.reader.query(ONE, [activityid]);
   const row = r.rows[0];
   if (!row || (row.hidden && row.userid !== requester)) throw errors.NotFound('No such activity', ErrorCode.NOT_FOUND);
-  return `{"author":${authorJson(row)},"activity":${row.activity}}`;
+  // Someone else's activity is sent without the points the owner hid and without the owner's private settings (the crop, the run check: format.md section 3): only when the row has one of those keys, so the usual one is still passed on as text, unparsed.
+  const activity = row.userid !== requester && /"(hideStart|hideEnd|effort|pain)"/.test(row.activity) ? JSON.stringify(cropForViewer(JSON.parse(row.activity))) : row.activity;
+  return `{"author":${authorJson(row)},"activity":${activity}}`;
 }

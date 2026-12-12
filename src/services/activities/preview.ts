@@ -1,3 +1,5 @@
+import { hideOf, visibleRange } from './crop.js';
+
 // The route preview (docs/data/format.md section 6): a small version of an activity's route for a feed card. The PHONE makes it when it uploads an activity (the same
 // Ramer-Douglas-Peucker it draws maps with); this is the same thing for what the phone never sent (the activities that were there before, see
 // docs/data/backfill-route-preview.ts). The two must agree, so the numbers are the same: tolerance 6 m, at most 120 points.
@@ -197,24 +199,30 @@ const rideByPace = (distanceM: number, durationSec: number) => distanceM > 0 && 
  */
 export function previewFromTrack(a: {
   lat?: number | null; lon?: number | null; startdate?: number | null; distance?: number | null; duration?: number | null;
-  activitylat?: number[] | null; activitylon?: number[] | null; activitytimenow?: number[] | null; activitydetail_v2?: Record<string, unknown> | null;
+  activitylat?: number[] | null; activitylon?: number[] | null; activitytimenow?: number[] | null; activityconfig?: Record<string, unknown> | null; activitydetail?: number[] | null;
 }): RoutePreview | null {
   const { lat, lon, activitylat, activitylon } = a;
   if (typeof lat !== 'number' || typeof lon !== 'number' || !isNumbers(activitylat) || !isNumbers(activitylon)) return null;
   const absolute = (increments: number[], start: number) => { let acc = start; return increments.map((d) => (acc += d)); };
-  const la = absolute(activitylat, Math.round(lat * 1e5));
-  const lo = absolute(activitylon, Math.round(lon * 1e5));
-  const detail = a.activitydetail_v2 ?? null;
-  const breaks = Array.isArray(detail?.breaks) ? (detail!.breaks as unknown[]).filter((i): i is number => Number.isInteger(i) && (i as number) > 0) : [];
+  const detail = a.activityconfig ?? null;
+  // A cropped route (hideStart, hideEnd: format.md section 3) is previewed from the part that shows: the feed never gets the hidden points.
+  const [from, to] = visibleRange(Math.min(activitylat.length, activitylon.length), hideOf(detail));
+  const cropped = from > 0 || to < Math.min(activitylat.length, activitylon.length);
+  const la = absolute(activitylat, Math.round(lat * 1e5)).slice(from, to);
+  const lo = absolute(activitylon, Math.round(lon * 1e5)).slice(from, to);
+  // The pauses are the points whose speed code is 0 (the first point after a pause): format.md section 3.
+  const codes = isNumbers(a.activitydetail) ? a.activitydetail : [];
+  const breaks = codes.flatMap((c, i) => (c === 0 && i > from && i < to ? [i - from] : []));
   const n = Math.min(la.length, lo.length);
   let zones: number[] | undefined;
   if (n >= 2 && typeof a.startdate === 'number' && isNumbers(a.activitytimenow) && a.activitytimenow.length >= n) {
     // The track as the phone reads it: the distance from the coordinates (none across a pause), stretched to the saved distance when it is within a quarter of it; the active time with a second for a pause.
-    const times = absolute(a.activitytimenow, a.startdate);
+    const times = absolute(a.activitytimenow, a.startdate).slice(from, to);
     const paused = new Set(breaks.filter((i) => i > 0 && i < n));
     const cum = [0];
     for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (paused.has(i) ? 0 : haversine(lo[i - 1] / 1e5, la[i - 1] / 1e5, lo[i] / 1e5, la[i] / 1e5)));
-    const distanceM = a.distance ?? 0;
+    // The saved distance is the whole route's: a cropped one is measured from its own points.
+    const distanceM = cropped ? 0 : a.distance ?? 0;
     const ratio = distanceM > 0 && cum[n - 1] > 0 ? distanceM / cum[n - 1] : 1;
     const scale = ratio >= 0.8 && ratio <= 1.25 ? ratio : 1;
     const wall: number[] = [];
@@ -225,7 +233,7 @@ export function previewFromTrack(a: {
       active.push(i === 0 ? 0 : active[i - 1] + (paused.has(i) ? PAUSE_STEP_S : at - wall[i - 1]));
     }
     const type = detail?.type;
-    const ride = (type === 'walk' || type === 'run' || type === 'ride' ? type : rideByPace(distanceM, a.duration ?? 0) ? 'ride' : 'walk') === 'ride';
+    const ride = (type === 'walk' || type === 'run' || type === 'ride' ? type : rideByPace(a.distance ?? 0, a.duration ?? 0) ? 'ride' : 'walk') === 'ride';
     // Times that make no sense (a client's mistake) give no colours: the cost of the classes grows with the time, and nothing lasts more than a few days.
     const found = active[n - 1] <= MAX_ACTIVE_S ? zonesAlong(active, cum.map((c) => c * scale), ride) : [];
     if (found.length) zones = found;

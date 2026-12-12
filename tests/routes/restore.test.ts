@@ -94,7 +94,7 @@ test('an old-format row is sent with its old columns, as they are in the databas
     `INSERT INTO activities (activityid, userid, startdate, enddate, dtgraph, lat, lon, geom, duration, distance, tosend, activitylat, activitylon, activitytimenow, activitydetail, activitybpm, media, media_details)
      VALUES ($1, $2, 1000000000, 1000003600, 11574*86400, 12.9, 77.5, ST_MakePoint(77.5, 12.9), 3600, 5000, 1, '[0,1]', '[0,2]', '[0,1]', '[3,3]', '[90,95]', '["a.webp","b.webp"]', '[{"w":1}]')`, [id, me.userid]);
   const row = (await allRows()).find((a) => a.activityid === id)!;
-  expect(row).toMatchObject({ activityid: id, dtgraph: 11574 * 86400, activitydetail: [3, 3], activitybpm: [90, 95], media: ['a.webp', 'b.webp'], media_details: [{ w: 1 }], activitydetail_v2: null, activitylat: [0, 1] });
+  expect(row).toMatchObject({ activityid: id, dtgraph: 11574 * 86400, activitydetail: [3, 3], activitybpm: [90, 95], media: ['a.webp', 'b.webp'], media_details: [{ w: 1 }], activityconfig: null, activitylat: [0, 1] });
 });
 test('start point: a NEW row gets the exact doubles from geom, an OLD row gets the lat/lon columns, never a wrong geom', async () => {
   const insertOld = (id: string, gx: number, gy: number) => app.pg.writer.query(
@@ -109,7 +109,7 @@ test('start point: a NEW row gets the exact doubles from geom, an OLD row gets t
     const a = rows.find((x) => x.activityid === id)!;
     expect([a.lat, a.lon], id).toEqual([19.11927, 72.89425]);   // the columns, whatever geom says
   }
-  // a new-format row (activitydetail_v2 present) still gets the exact start point from geom, 6 decimals that a REAL column could not hold
+  // a new-format row (activityconfig present) still gets the exact start point from geom, 6 decimals that a REAL column could not hold
   const fresh = rows.find((x) => x.activityid === ids[0])!;
   expect([fresh.lat, fresh.lon]).toEqual([12.9716, 77.59457]);
 });

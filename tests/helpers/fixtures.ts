@@ -12,7 +12,7 @@ export function activity(downloadid: string, over: Record<string, unknown> = {})
     activityid: randomUUID(), userid: randomUUID() /* ignored by the server */,
     startdate: 1731480000, enddate: 1731483600, duration: 3600, stepcount: 8123, distance: 9210,
     lat: 12.971599, lon: 77.594566, downloadid, iswatch: false, city: 'Bengaluru', iso: 'IN',
-    activitydetail_v2: { enc: 1, tz: 19800, breaks: [] }, activitylat: [0, 12, 15], activitylon: [0, -4, -3],
+    activityconfig: { enc: 1, tz: 19800, type: 'run' }, activitydetail: [1, 1, 1], activitylat: [0, 12, 15], activitylon: [0, -4, -3],
     activitytimenow: [1731480000, 1, 2], activityelevation: [903.4, 903.4, 903.5], activitydistance: [0, 3.1, 6.0],
     activitybpm_v2: null, media_v2: [], description: 'morning run', ...over,
   };

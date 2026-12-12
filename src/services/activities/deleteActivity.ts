@@ -9,7 +9,7 @@ import { deleteFolder } from '../media/s3Ops.js';
 // fails the delete; a repeat delete tries again.
 const MARK_DELETED = `
   UPDATE activities SET tosend = 0,
-    activitydetail_v2 = NULL, activitybpm_v2 = NULL, activitylat = NULL, activitylon = NULL, activitytimenow = NULL,
+    activityconfig = NULL, activitysteps = NULL, activitybpm_v2 = NULL, activitylat = NULL, activitylon = NULL, activitytimenow = NULL,
     activityelevation = NULL, activitydistance = NULL, activitydetail = NULL, activitybpm = NULL, media = NULL,
     media_details = '[]'::jsonb, media_v2 = '[]'::jsonb
   WHERE activityid = $1 AND userid = $2 AND tosend > 0

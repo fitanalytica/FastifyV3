@@ -15,14 +15,15 @@ describe('invalidReason', () => {
     [{ temp: 32768 }, 'bad_temp'], [{ aqi: 'x' }, 'bad_aqi'], [{ wind: NaN }, 'bad_wind'],
     [{ city: 5 }, 'bad_city'], [{ iswatch: 'yes' }, 'bad_iswatch'],
     [{ activitylat: 'x' }, 'bad_track'], [{ activitytimenow: [1] }, 'bad_track'],
-    [{ activitydetail_v2: [] }, 'bad_activitydetail_v2'], [{ activitydetail_v2: null }, 'missing_activitydetail_v2'], [{ activitydetail_v2: undefined }, 'missing_activitydetail_v2'], [{ device: 'x' }, 'bad_device'],
+    [{ activityconfig: [] }, 'bad_activityconfig'], [{ activityconfig: null }, 'missing_activityconfig'], [{ activityconfig: undefined }, 'missing_activityconfig'],
+    [{ activitydetail: [1, 1] }, 'bad_track'], [{ activitydetail: [1, 1, 6] }, 'bad_activitydetail'], [{ activitydetail: [1, 1, 1.5] }, 'bad_activitydetail'], [{ activitydetail: [1, 1, -1] }, 'bad_activitydetail'], [{ device: 'x' }, 'bad_device'],
     [{ media_v2: {} }, 'bad_media'], [{ description: 'x'.repeat(201) }, 'description_too_long'],
     [{ downloadid: '22222222-2222-4222-8222-222222222222' }, 'bad_downloadid'],
   ])('%j is refused as %s', (over, why) => expect(invalidReason(ok(over), owned)).toBe(why));
 
-  test('a resend without a track may leave activitydetail_v2 out too', () => {
-    const noTrack = { ...ok({ activitydetail_v2: undefined }) } as Record<string, unknown>;
-    for (const k of ['activitylat', 'activitylon', 'activitytimenow', 'activityelevation', 'activitydistance']) delete noTrack[k];
+  test('a resend without a track may leave activityconfig out too', () => {
+    const noTrack = { ...ok({ activityconfig: undefined }) } as Record<string, unknown>;
+    for (const k of ['activitylat', 'activitylon', 'activitytimenow', 'activityelevation', 'activitydistance', 'activitydetail', 'activitysteps']) delete noTrack[k];
     expect(invalidReason(noTrack, owned)).toBeNull();
   });
 

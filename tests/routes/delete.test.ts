@@ -25,7 +25,7 @@ test('delete leaves a marker: tosend 0, the large columns emptied, the small sum
 
   const r = await activityRow(app, a.activityid);
   expect(r.tosend).toBe(0);
-  for (const c of ['activitydetail_v2', 'activitybpm_v2', 'activitylat', 'activitylon', 'activitytimenow', 'activityelevation', 'activitydistance', 'activitydetail', 'activitybpm', 'media']) {
+  for (const c of ['activityconfig', 'activitysteps', 'activitybpm_v2', 'activitylat', 'activitylon', 'activitytimenow', 'activityelevation', 'activitydistance', 'activitydetail', 'activitybpm', 'media']) {
     expect(r[c], c).toBeNull();
   }
   expect(r.media_v2).toEqual([]);

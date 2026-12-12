@@ -89,7 +89,7 @@ const walkTrack = (metresPerSecond: number, seconds = 150, extra: Record<string,
   return {
     lat: 12.9716, lon: 77.59457, startdate: 1_700_000_000, distance: Math.round(metresPerSecond * seconds), duration: seconds,
     activitylat: lat, activitylon: Array(seconds).fill(0), activitytimenow: Array.from({ length: seconds }, (_, i) => (i === 0 ? 0 : 1)),
-    activitydetail_v2: { enc: 1, type: 'walk' }, ...extra,
+    activityconfig: { enc: 1, type: 'walk' }, ...extra,
   };
 };
 
@@ -110,23 +110,26 @@ test('with times the preview has the speed colours as the phone works them out: 
   expect(digits(2.0)).toEqual(new Set(['2']));   // 7.2 km/h
   expect(digits(3.0)).toEqual(new Set(['3']));   // 10.8 km/h
   // The same speed as a ride is a slow one.
-  expect(digits(3.0, { activitydetail_v2: { enc: 1, type: 'ride' } })).toEqual(new Set(['0']));
+  expect(digits(3.0, { activityconfig: { enc: 1, type: 'ride' } })).toEqual(new Set(['0']));
   // One digit for each line of the preview.
   const made = previewFromTrack(walkTrack(1.5))!;
   expect(made.z!.length).toBe(made.p.length / 2 - 1);
   expect(isRoutePreview(made)).toBe(true);
 });
 
+/** One speed code per point (walk), 0 at the first point after a pause. */
+const pauseAt = (n: number, at: number) => Array.from({ length: n }, (_, i) => (i === at ? 0 : 1));
+
 test('a pause moved across is marked as a gap (b) and keeps the two points either side of it; a pause across less than 10 m is not', () => {
   // 100 points 1.5 m a second, with a 40 m jump after point 50 (a pause, then on from another spot).
   const base = walkTrack(1.5, 100);
   const lat = [...base.activitylat];
   lat[50] += Math.round(40 / 1.1132);
-  const far = previewFromTrack({ ...base, activitylat: lat, activitydetail_v2: { enc: 1, type: 'walk', breaks: [50] } })!;
+  const far = previewFromTrack({ ...base, activitylat: lat, activitydetail: pauseAt(100, 50) })!;
   expect(far.b).toBeDefined();
   expect(far.b!.length).toBe(1);
   expect(isRoutePreview(far)).toBe(true);
-  const near = previewFromTrack({ ...base, activitydetail_v2: { enc: 1, type: 'walk', breaks: [50] } })!;
+  const near = previewFromTrack({ ...base, activitydetail: pauseAt(100, 50) })!;
   expect(near.b).toBeUndefined();
 });
 
@@ -136,4 +139,19 @@ test('times that make no sense give the points without colours, and do not take 
   expect(made.z).toBeUndefined();
   expect(made.p.length).toBeGreaterThanOrEqual(4);
   expect(Date.now() - t).toBeLessThan(1000);
+});
+
+test('a cropped route (hideStart, hideEnd) is previewed from the part that shows: its start is the first visible point, a pause outside it is no gap', () => {
+  const n = 100;
+  const lat = Array.from({ length: n }, (_, i) => (i === 0 ? 0 : 20)); // 22 m a point
+  const lon = Array.from({ length: n }, () => 0);
+  const base = { lat: 12, lon: 77, activitylat: lat, activitylon: lon };
+  const whole = previewFromTrack(base)!;
+  const cut = previewFromTrack({ ...base, activityconfig: { hideStart: 30, hideEnd: 20 }, activitydetail: pauseAt(n, 10) })!;
+  // the visible part starts 30 points on: 30 steps of 20 units from the real start
+  expect(cut.p[0]).toBe(whole.p[0] + 30 * 20);
+  expect(previewPoints(cut)[previewPoints(cut).length - 1][0]).toBe(whole.p[0] + 79 * 20);
+  expect(cut.b).toBeUndefined();
+  // a crop that would leave fewer than two points shows the whole route
+  expect(previewFromTrack({ ...base, activityconfig: { hideStart: 60, hideEnd: 50 } })!.p).toEqual(whole.p);
 });

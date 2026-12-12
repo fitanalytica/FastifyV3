@@ -11,33 +11,45 @@ const COLS = `activityid uuid, downloadid uuid, startdate int, enddate int, dtgr
   lat double precision, lon double precision, temp smallint, realfeel smallint, humidity smallint,
   duration int, stepcount int, distance int, wind real, uvi real, iso text, weathericon text, weather text,
   city text, state text, aqi smallint, iswatch boolean, description text,
-  activitydetail_v2 jsonb, activitybpm_v2 jsonb, activitylat jsonb, activitylon jsonb, activitytimenow jsonb,
-  activityelevation jsonb, activitydistance jsonb, device jsonb, media_v2 jsonb, route_preview jsonb`;
+  activityconfig jsonb, activitybpm_v2 jsonb, activitylat jsonb, activitylon jsonb, activitytimenow jsonb,
+  activityelevation jsonb, activitydistance jsonb, activitydetail jsonb, activitysteps jsonb, device jsonb, media_v2 jsonb, route_preview jsonb`;
 
 // A JSON null arrives as jsonb 'null': store SQL NULL instead, so empty columns look the same as before.
 const J = (c: string) => `NULLIF(${c}, 'null'::jsonb)::json`;
 
-// One statement for the whole batch. The server sets userid (from the token) and tosend (from the device kind; 3 for an activity imported from a file, `activitydetail_v2.src = 'file'`: it is the user's own and
+// A crop of the route (`hideStart`, `hideEnd` in the settings, format.md section 3) is the one thing of an activity's track that a resend may change: it is the owner's choice and can be set back. It is taken only when the resend carries settings and
+// the crop leaves at least two points of the STORED track (a resend may carry no track to check it against). The route preview is replaced when the crop changed (it is made from the part that shows), otherwise it is only ever filled in.
+const HIDE_OK = `(EXCLUDED.activityconfig IS NOT NULL
+  AND COALESCE((EXCLUDED.activityconfig->>'hideStart')::int, 0) + COALESCE((EXCLUDED.activityconfig->>'hideEnd')::int, 0) <= GREATEST(COALESCE(json_array_length(activities.activitylat), 0) - 2, 0))`;
+const HIDE_CHANGED = `((activities.activityconfig->'hideStart')::text IS DISTINCT FROM (EXCLUDED.activityconfig->'hideStart')::text
+  OR (activities.activityconfig->'hideEnd')::text IS DISTINCT FROM (EXCLUDED.activityconfig->'hideEnd')::text)`;
+
+// What a resend may change in the settings, nothing else: the crop (when it fits, see HIDE_OK), the author's words (`title`, `description`: an edit of Edit Activity) and the run check (`effort`, `pain`). Each key is taken from the resend, or removed when the resend has none.
+const HIDE_MERGE = `((COALESCE(activities.activityconfig::jsonb, '{}'::jsonb) - 'hideStart' - 'hideEnd') || jsonb_strip_nulls(jsonb_build_object('hideStart', EXCLUDED.activityconfig->'hideStart', 'hideEnd', EXCLUDED.activityconfig->'hideEnd')))`;
+const TEXT_MERGE = (base: string) => `((${base} - 'title' - 'description' - 'effort' - 'pain') || jsonb_strip_nulls(jsonb_build_object('title', EXCLUDED.activityconfig->'title', 'description', EXCLUDED.activityconfig->'description', 'effort', EXCLUDED.activityconfig->'effort', 'pain', EXCLUDED.activityconfig->'pain')))`;
+
+// One statement for the whole batch. The server sets userid (from the token) and tosend (from the device kind; 3 for an activity imported from a file, `activityconfig.src = 'file'`: it is the user's own and
 // restored to them, but not in the feed, the profile totals or the leaderboard, which count tosend 1 and 2).
 // On a repeat only tosend and the editable columns change; another user's row is never touched.
 const SQL = `
 INSERT INTO activities (activityid, userid, downloadid, startdate, enddate, dtgraph, lat, lon, geom,
   temp, realfeel, humidity, duration, stepcount, distance, wind, uvi, iso, weathericon, weather, city, state, aqi,
-  iswatch, description, activitydetail_v2, activitybpm_v2, activitylat, activitylon, activitytimenow,
-  activityelevation, activitydistance, device, media_v2, route_preview, tosend)
+  iswatch, description, activityconfig, activitybpm_v2, activitylat, activitylon, activitytimenow,
+  activityelevation, activitydistance, activitydetail, activitysteps, device, media_v2, route_preview, tosend)
 SELECT activityid, $2::uuid, downloadid, startdate, enddate, dtgraph, round(lat::numeric, 5)::float8, round(lon::numeric, 5)::float8, ST_SetSRID(ST_MakePoint(round(lon::numeric, 5)::float8, round(lat::numeric, 5)::float8), 4326),
   temp, realfeel, humidity, duration, stepcount, distance, wind, uvi, left(iso, 2), left(weathericon, 3),
   left(weather, 100), left(city, 50), left(state, 50), aqi,
-  COALESCE(iswatch, false), description, ${J('activitydetail_v2')}, ${J('activitybpm_v2')}, ${J('activitylat')},
-  ${J('activitylon')}, ${J('activitytimenow')}, ${J('activityelevation')}, ${J('activitydistance')}, ${J('device')},
-  COALESCE(NULLIF(media_v2, 'null'::jsonb), '[]'::jsonb), NULLIF(route_preview, 'null'::jsonb), (CASE WHEN activitydetail_v2->>'src' = 'file' THEN 3 ELSE $3::smallint END)::smallint
+  COALESCE(iswatch, false), description, ${J('activityconfig')}, ${J('activitybpm_v2')}, ${J('activitylat')},
+  ${J('activitylon')}, ${J('activitytimenow')}, ${J('activityelevation')}, ${J('activitydistance')}, ${J('activitydetail')}, ${J('activitysteps')}, ${J('device')},
+  COALESCE(NULLIF(media_v2, 'null'::jsonb), '[]'::jsonb), NULLIF(route_preview, 'null'::jsonb), (CASE WHEN activityconfig->>'src' = 'file' THEN 3 ELSE $3::smallint END)::smallint
 FROM jsonb_to_recordset($1::jsonb) AS x(${COLS})
 ON CONFLICT (activityid) DO UPDATE
    SET tosend      = LEAST(activities.tosend, EXCLUDED.tosend),
        media_v2    = CASE WHEN activities.tosend > 0 THEN EXCLUDED.media_v2    ELSE activities.media_v2    END,
        description = CASE WHEN activities.tosend > 0 THEN EXCLUDED.description ELSE activities.description END,
-       -- the route preview is made from the track, which a resend never changes: it is only ever filled in, never replaced
-       route_preview = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.route_preview, EXCLUDED.route_preview) ELSE activities.route_preview END,
+       -- the route preview is made from the track, which a resend never changes: it is only ever filled in, never replaced (unless the crop changed, see HIDE_OK)
+       route_preview = CASE WHEN activities.tosend > 0 THEN (CASE WHEN ${HIDE_OK} AND ${HIDE_CHANGED} THEN COALESCE(EXCLUDED.route_preview, activities.route_preview) ELSE COALESCE(activities.route_preview, EXCLUDED.route_preview) END) ELSE activities.route_preview END,
+       activityconfig = CASE WHEN activities.tosend > 0 AND EXCLUDED.activityconfig IS NOT NULL THEN ${TEXT_MERGE(`(CASE WHEN ${HIDE_OK} THEN ${HIDE_MERGE} ELSE activities.activityconfig::jsonb END)`)}::json ELSE activities.activityconfig END,
        -- the weather and the place are filled in the same way: the watch uploads without them and the phone (or the server) finds them later; what is there is never replaced
        temp        = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.temp,        EXCLUDED.temp)        ELSE activities.temp        END,
        realfeel    = CASE WHEN activities.tosend > 0 THEN COALESCE(activities.realfeel,    EXCLUDED.realfeel)    ELSE activities.realfeel    END,

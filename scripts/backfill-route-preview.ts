@@ -13,8 +13,8 @@ await client.connect();
 // The start point as the restore reads it: the exact one from `geom` for a new-format row, the `lat`/`lon` columns for an old one (format.md section 2).
 const NEXT = `
   SELECT activityid,
-         CASE WHEN activitydetail_v2 IS NOT NULL THEN ST_Y(geom) ELSE lat::text::float8 END AS lat0,
-         CASE WHEN activitydetail_v2 IS NOT NULL THEN ST_X(geom) ELSE lon::text::float8 END AS lon0,
+         CASE WHEN activityconfig IS NOT NULL THEN ST_Y(geom) ELSE lat::text::float8 END AS lat0,
+         CASE WHEN activityconfig IS NOT NULL THEN ST_X(geom) ELSE lon::text::float8 END AS lon0,
          activitylat, activitylon
     FROM activities
    WHERE route_preview IS NULL AND activitylat IS NOT NULL AND activitylon IS NOT NULL AND tosend > 0 AND activityid > $1
